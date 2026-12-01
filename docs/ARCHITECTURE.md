@@ -58,7 +58,7 @@ flowchart TD
 | `escalations.py` | Turns a scoring result that requires escalation into an Open escalation, routed by risk level and tagged with the ward; lists by risk level then oldest first; acknowledges with a response note; builds the CSV summary | US-07, US-08, US-13 |
 | `security.py` | Sign-in lockout and rate limiting, password rules, security headers and the page's Content-Security-Policy (script allowed by hash) | US-01, US-12 |
 | `audit.py` | Writes audit entries; lists them a page at a time with filters; groups failed sign-ins per username; deletes entries older than 90 days | US-11 |
-| `staff.py` | Staff accounts (Nurse or Doctor) and wards created by a Doctor, stored in the database with hashed passwords | US-12 |
+| `staff.py` | Staff accounts (Nurse or Doctor) and wards created by a Doctor, stored in the database with hashed passwords; password reset requests and doctor resets | US-12, US-01 |
 | `notifications.py` | Reads email environment settings at runtime and sends an escalation summary through Gmail STARTTLS; never sends inline with the observation response | US-07 |
 | `main.py` | HTTP routes protected by the shared `auth.py` session and role dependencies; limits a ward-assigned nurse to their ward; turns validation errors into `422` responses that name the bad fields | US-01 to US-13 |
 | `observations.py` | Defines the seven fields and their valid ranges, validates a whole observation, saves and loads observations safely (atomic write, corrupt-file backup) | US-03 |
@@ -100,6 +100,7 @@ flowchart TD
 | **Ward scoping in the route layer** | The storage modules already filter by ward, so the routes only decide *which* ward a nurse may use. Doing it on the server means hiding a button can never be the only protection. |
 | **Failed sign-ins summarised with SQL `GROUP BY`** | A flood of 100 failed attempts on one username becomes one row with a count. The full log is paged with `LIMIT`/`OFFSET` and an index on `(action, at)`, so the page stays fast as the log grows. |
 | **Audit retention of 90 days** | Keeps the log useful and the database small on free hosting, while covering a typical review period. |
+| **Doctor-led password reset** | Staff have no e-mail address in the system, so a reset link could not be delivered safely. A request flag plus a doctor reset needs no mail server, and the same reply for any username avoids revealing accounts. |
 | **CSV for the export (US-13)** | Opens in any spreadsheet with no extra library; cells that start like a formula are prefixed with `'`. |
 
 ## Known limitations
@@ -109,4 +110,4 @@ flowchart TD
 - Email delivery is disabled by default and best-effort only: in-process background tasks are not durable and are not automatically retried. See the US-07 instructions in `README.md`.
 - Overdue flags (US-09) and the trend chart (US-10) are calculated in the browser from data the API already returns.
 - The free Render host has a temporary disk, so the online demo database resets on each restart or deploy.
-- There is no forgot-password e-mail; a doctor creates staff accounts.
+- There is no self-service reset e-mail; a forgotten password is reset by a doctor, who gives the temporary password to the member of staff in person.

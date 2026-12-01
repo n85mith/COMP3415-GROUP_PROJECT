@@ -14,7 +14,8 @@ CareSight helps ward staff record vital signs, see the NEWS2 early warning score
 | Score trend chart | ✓ | ✓ |
 | Escalation inbox, respond to an escalation | ✓ (own ward) | ✓ (all wards) |
 | Download the escalation summary (CSV) | ✓ (own ward) | ✓ (all wards) |
-| Administration: staff accounts, wards, failed sign-ins, audit log | | ✓ |
+| Ask for a password reset (sign-in page) | ✓ | ✓ |
+| Administration: staff accounts, password resets, wards, failed sign-ins, audit log | | ✓ |
 
 A nurse account is assigned to one ward when it is created and only sees that ward. Demo accounts: `nurse` and `doctor`, both with password `password123`. The demo nurse has no ward, so it sees every ward.
 
@@ -25,6 +26,8 @@ A nurse account is assigned to one ward when it is created and only sees that wa
 3. Choose **Sign Out** when you leave the computer. Sessions also end after 8 hours, and refreshing the page asks you to sign in again.
 
 After 5 wrong passwords in 15 minutes the username is locked for 15 minutes. Ask a doctor to unlock it sooner (see section 7).
+
+**Forgot your password?** Choose **Forgot password** on the sign-in page, enter your username and choose **Request Password Reset**. A doctor sees the request and gives you a new temporary password in person (see section 6). The message is the same whether or not the username exists.
 
 ## 2. Ward list and patients
 
@@ -67,6 +70,7 @@ Open **Administration**.
 
 - **Create ward**: type a name and choose **Create Ward**.
 - **Create staff account**: enter a username, full name, initial password and role. Nurses must be given a ward. Passwords need 12-128 characters, must not contain the username and must not be a common password. Give the new user their password in person.
+- **Reset password**: accounts that asked for a reset are marked **Reset requested** in the staff list. Choose **Reset password** on the row, enter a new temporary password and choose **Set New Password**. The person is signed out everywhere and any sign-in lockout is cleared. Give them the password in person. The demo accounts cannot be reset.
 
 ## 7. Failed sign-ins and the audit log (Doctor)
 
@@ -76,7 +80,7 @@ Open **Administration**.
 - **Unlock** clears a lockout early, for example after you have checked with the member of staff. The unlock is recorded.
 - A name marked "(no such account)" is someone guessing usernames.
 
-The **Audit log** lists every sign-in, sign-out, failed sign-in, lockout, patient change, observation, escalation, acknowledgement, export, unlock, new staff account and new ward, newest first, 25 per page.
+The **Audit log** lists every sign-in, sign-out, failed sign-in, lockout, password reset request and reset, patient change, observation, escalation, acknowledgement, export, unlock, new staff account and new ward, newest first, 25 per page.
 
 - Filter by **Audit action** (or **Failed sign-ins only**), **Audit user** and a **From** / **To** date, then **Apply filters**. **Clear filters** shows everything again.
 - Use **Previous page** and **Next page** to move through the results.
@@ -88,6 +92,8 @@ The **Audit log** lists every sign-in, sign-out, failed sign-in, lockout, patien
 | :--- | :--- |
 | "Invalid username or password" | Check the username and caps lock. |
 | "Too many sign-in attempts" | Wait for the time shown, or ask a doctor to unlock the username. |
+| Forgotten password | Use **Forgot password** on the sign-in page, then see a doctor for a temporary password. |
+| "Too many requests" after asking for a reset | The request was already sent; wait about 15 minutes before asking again. |
 | "Your session has ended" | Sign in again. Unsaved form entries are lost. |
 | "This patient is not on ... your assigned ward" | The patient is on another ward. Ask a doctor, or a nurse on that ward. |
 | The online demo is slow to open | The free server was asleep; wait about a minute. |

@@ -31,6 +31,13 @@ These counters are held in memory, so they are per process and reset on restart.
 
 Doctors see failed sign-ins in **Administration**, grouped one row per username for the last 24 hours (attempts, last attempt, number of addresses, lockouts, locked now). A doctor can unlock a locked username early; the unlock is audited. The full audit log is paged (25 per page, at most 200 per request) and can be filtered by action, user, date range or failed sign-ins only. Entries older than 90 days are deleted when the log is opened.
 
+## Password reset
+
+- `POST /api/forgot-password` (public) flags a reset request for a staff account. The reply is the same whether or not the username exists.
+- Requests use `security.reset_throttle`, a separate limiter (5 per username, 20 per address in 15 minutes), so reset requests never count as failed sign-ins.
+- A Doctor sees **Reset requested** in the staff list and uses `POST /api/admin/staff/{username}/reset-password`. The new password must pass the same rules; the account's sessions are deleted, its sign-in lockout is cleared and both the request and the reset are audited.
+- Demo accounts cannot be reset.
+
 
 ## Endpoint access
 
@@ -38,13 +45,14 @@ Doctors see failed sign-ins in **Administration**, grouped one row per username 
 | --- | --- |
 | `GET /` | Public sign-in page |
 | `POST /api/login` | Public, valid credentials required |
+| `POST /api/forgot-password` | Public (rate limited) |
 | `POST /api/logout` | Any authenticated Nurse or Doctor |
 | `POST /api/observations` | Nurse or Doctor (ward-scoped for nurses) |
 | `GET /api/patients/{patient_id}/observations` | Nurse or Doctor (ward-scoped for nurses) |
 | `GET`, `POST /api/patients`; `GET`, `PATCH /api/patients/{patient_id}` | Nurse or Doctor (ward-scoped for nurses) |
 | `GET /api/wards`, `GET /api/ward-list` | Nurse or Doctor (ward-scoped for nurses) |
 | `GET /api/escalations`, `GET /api/escalations/export`, `GET /api/escalations/{id}`, `POST /api/escalations/{id}/acknowledge` | Nurse or Doctor (ward-scoped for nurses) |
-| `GET`, `POST /api/admin/staff`; `GET`, `POST /api/admin/wards`; `GET /api/admin/audit`; `GET /api/admin/audit/failed-sign-ins`; `POST /api/admin/accounts/{username}/unlock` | Doctor |
+| `GET`, `POST /api/admin/staff`; `GET`, `POST /api/admin/wards`; `GET /api/admin/audit`; `GET /api/admin/audit/failed-sign-ins`; `POST /api/admin/accounts/{username}/unlock`; `POST /api/admin/staff/{username}/reset-password` | Doctor |
 
 **Ward scoping.** A nurse with an assigned ward only sees that ward: list endpoints are filtered to it, asking for another ward returns `403`, and reading or changing a patient or escalation on another ward returns `403`. Doctors, and nurse accounts without a ward (the demo `nurse`), see every ward.
 

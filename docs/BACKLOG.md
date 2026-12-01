@@ -4,7 +4,7 @@ Status at the end of the project (P5). All planned stories are done; deferred wo
 
 | ID | User story | Priority | Points | P1 status | **Current status** | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| US-01 | Login and Role-Based Access | Blocker | 5 | To Do | **Done** | Expiring bearer sessions, shared role dependency, logout revocation, patient self-registration removed. P4: sessions stored in the database (survive a restart), account lockout, sign-in rate limiting, security headers and CSP. P5: two roles, Nurse and Doctor (Clinician merged into Nurse, Admin renamed Doctor). |
+| US-01 | Login and Role-Based Access | Blocker | 5 | To Do | **Done** | Expiring bearer sessions, shared role dependency, logout revocation, patient self-registration removed. P4: sessions stored in the database (survive a restart), account lockout, sign-in rate limiting, security headers and CSP. P5: two roles, Nurse and Doctor (Clinician merged into Nurse, Admin renamed Doctor); forgot-password request on the sign-in page and a doctor-led password reset (Clara). |
 | US-02 | Manage Patient Records | Blocker | 3 | To Do | **Done** | Create, view, list and edit patients (ID, name, ward, bed); duplicate IDs and occupied beds rejected on create and edit; missing or over-long fields named; ward list with latest score, risk, next-due time and open escalation count, filterable by ward. Ward assignment of staff is done in US-12. |
 | US-04 | NEWS2 Sub-Scores | Blocker | 5 | To Do | **Done** | All seven scorers and boundary tests. |
 | US-03 | Record Observations | Blocker | 5 | To Do | **Done** | Entry, validation, timestamp and recorder via UI, API and CLI. P4: stored in SQLite; old JSON data imported once; form has inline errors, keyboard use and a narrow-screen layout. |
@@ -22,14 +22,14 @@ Status at the end of the project (P5). All planned stories are done; deferred wo
 
 - **Done:** US-01 to US-13 = 52 of 52 points (100%).
 - **Incomplete:** none.
-- **P5 plan:** Nischal - role merge, ward scoping, US-13 export, audit log clean-up, final testing, documentation and report; Clara - user interface and password improvements; Nate - final presentation; Krish - unavailable this iteration (UI and Playwright work from P4 remains).
+- **P5 plan:** Nischal - role merge, ward scoping, US-13 export, audit log clean-up, final testing, documentation and report; Clara - forgot-password request, doctor-led password reset and sign-in page improvements (pull request #8, merged into the P5 branch); Nate - final presentation; Krish - unavailable this iteration (UI and Playwright work from P4 remains).
 - **P4 plan:** Nate - web security, US-12, US-07 email, stretch US-11; Nischal - US-02 backend and database, US-07 core, US-08 backend, QA, CI and this report; Krish - sign-in, navigation, patient and observation UI with Playwright tests; Clara - escalation inbox, acknowledge screen, US-09, stretch US-10.
 
 ## Deferred (not in the agreed scope)
 
 | Item | Why deferred |
 | :--- | :--- |
-| Forgot-password by e-mail | Staff accounts have no e-mail address and the demo has no verified mail domain; doctors create accounts instead. A doctor-led reset is the simpler safe option. |
+| Self-service password reset by e-mail | Staff accounts have no e-mail address and the demo has no verified mail domain. P5 delivers a doctor-led reset instead: staff request it from the sign-in page and a doctor sets a temporary password. |
 | Resolved status after Acknowledged | Not in the P1 acceptance criteria; acknowledging with a note meets US-08. |
 | Retrying failed e-mail notifications | E-mail is best-effort and off by default; the inbox is the primary alert. |
 | Measuring NFR-03 (scoring under 500 ms) in CI | Scoring is pure Python and runs in well under a millisecond locally, but there is no automated timing test. |
@@ -42,6 +42,7 @@ Status at the end of the project (P5). All planned stories are done; deferred wo
 2. **Ward scoping (the P4 known gap).** A nurse's ward assignment is now enforced by the server.
 3. **US-13 delivered.** CSV export completes the backlog.
 4. **Audit log made usable at scale.** Grouping failed sign-ins per username, paging, filters, unlock and 90-day retention stop a flood of failed sign-ins from burying the useful entries.
+5. **Password reset.** Staff who forget their password request a reset from the sign-in page; a doctor sets a temporary password, which also ends the account's sessions and clears any lockout. Reset requests have their own limit so they can never lock other people out of signing in.
 
 ## Significant changes from P3
 
