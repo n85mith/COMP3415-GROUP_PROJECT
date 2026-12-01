@@ -15,7 +15,12 @@ class StaffConflictError(ValueError):
 
 
 def _staff_row(row):
-    return {"name": row["name"], "password": row["password"], "role": row["role"], "ward": row["ward"]}
+    return {"name": row["name"],
+            "password": row["password"],
+            "role": row["role"],
+            "ward": row["ward"],
+            "reset_requested": bool(row["reset_requested"]),
+            }
 
 
 def _text(value, field, maximum):
@@ -37,6 +42,7 @@ def _public_user(username, user):
         "name": user["name"],
         "role": user["role"],
         "ward": user.get("ward"),
+        "reset_requested": bool(user.get("reset_requested", False)),
     }
 
 
@@ -137,3 +143,36 @@ def create_staff(username, name, password, role, ward=None):
         )
 
     return _public_user(username, user)
+
+
+def request_password_reset(username):
+    if not isinstance(username, str) or not username.strip():
+        return False
+    clean = username.strip().lower()[:50]
+    with db.transaction(write=True) as conn:
+        cur = conn.execute(
+            "UPDATE staff SET reset_requested = 1 WHERE username = ?",
+            (clean,),
+        )
+        return cur.rowcount > 0
+
+
+def reset_staff_password(username, new_password):
+    clean = normalize_username(username)
+    if not isinstance(new_password, str):
+        raise StaffValidationError("Password is required.")
+    problems = security.password_problems(new_password, clean)
+    if problems:
+        raise StaffValidationError(problems[0])
+
+    hashed = hash_password(new_password)
+    with db.transaction(write=True) as conn:
+        cur = conn.execute(
+            "UPDATE staff SET password = ?, reset_requested = 0 WHERE username = ?",
+            (hashed, clean),
+        )
+        if cur.rowcount == 0:
+            if clean in auth.USERS:
+                raise StaffValidationError("Demo accounts cannot be modified.")
+            raise KeyError(f"Unknown staff account: {clean}")
+        conn.execute("DELETE FROM sessions WHERE username = ?", (clean,))

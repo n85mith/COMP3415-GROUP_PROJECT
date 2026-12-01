@@ -106,6 +106,7 @@ def test_admin_creates_staff_staff_can_login_and_logout(client):
         "name": "Taylor Smith",
         "role": "Nurse",
         "ward": "Ward A",
+        "reset_requested": False,
     }
     assert "password" not in response.text
 
@@ -207,3 +208,77 @@ def test_unavailable_staff_storage_returns_503(client, monkeypatch):
     assert client.post("/api/admin/staff", headers=headers, json={
         "username": "sam.lee", "name": "Sam", "password": "violet otter canoe", "role": "Admin",
     }).status_code == 503
+
+
+def test_forgot_password_and_admin_reset_flow(client):
+    admin_headers = {"Authorization": login(client)["Authorization"]}
+    assert client.post("/api/admin/wards", headers=admin_headers, json={"name": "Ward A"}).status_code == 201
+    create_res = client.post(
+        "/api/admin/staff",
+        headers=admin_headers,
+        json={
+            "username": "nurse.reset",
+            "name": "Reset Nurse",
+            "password": "InitialPassword123!",
+            "role": "Nurse",
+            "ward": "Ward A",
+        },
+    )
+    assert create_res.status_code == 201
+
+    old_session = login(client, "nurse.reset", "InitialPassword123!")
+    old_headers = {"Authorization": old_session["Authorization"]}
+
+    req_known = client.post("/api/forgot-password", json={"username": "nurse.reset"})
+    req_unknown = client.post("/api/forgot-password", json={"username": "does.not.exist"})
+    assert req_known.status_code == 200
+    assert req_unknown.status_code == 200
+    assert req_known.json() == req_unknown.json()
+
+    staff_rows = {row["username"]: row for row in client.get("/api/admin/staff", headers=admin_headers).json()}
+    assert staff_rows["nurse.reset"]["reset_requested"] is True
+
+    nurse_headers = {"Authorization": login(client, "nurse")["Authorization"]}
+    forbidden = client.post(
+        "/api/admin/staff/nurse.reset/reset-password",
+        headers=nurse_headers,
+        json={"password": "NewSecurePassword123!"},
+    )
+    assert forbidden.status_code == 403
+
+    weak = client.post(
+        "/api/admin/staff/nurse.reset/reset-password",
+        headers=admin_headers,
+        json={"password": "short"},
+    )
+    assert weak.status_code == 422
+
+    reset_ok = client.post(
+        "/api/admin/staff/nurse.reset/reset-password",
+        headers=admin_headers,
+        json={"password": "NewSecurePassword123!"},
+    )
+    assert reset_ok.status_code == 200
+    assert reset_ok.json() == {"username": "nurse.reset", "reset_requested": False}
+
+    assert client.get("/api/patients", headers=old_headers).status_code == 401
+    assert client.post(
+        "/api/login", json={"username": "nurse.reset", "password": "InitialPassword123!"}
+        ).status_code == 401
+    new_session = login(client, "nurse.reset", "NewSecurePassword123!")
+    assert new_session["response"]["role"] == "Nurse"
+
+    audit_entries = client.get("/api/admin/audit", headers=admin_headers).json()
+    actions = [entry["action"] for entry in audit_entries]
+    assert "password_reset_requested" in actions
+    assert "password_reset_completed" in actions
+
+
+def test_forgot_password_is_rate_limited(client):
+    for _ in range(5):
+        res = client.post("/api/forgot-password", json={"username": "spam.user"})
+        assert res.status_code == 200
+
+    blocked = client.post("/api/forgot-password", json={"username": "spam.user"})
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers

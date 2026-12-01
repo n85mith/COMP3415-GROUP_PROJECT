@@ -50,6 +50,7 @@ def test_create_ward_and_staff():
         "name": "Taylor Smith",
         "role": "Nurse",
         "ward": "Ward A",
+        "reset_requested": False,
     }
 
 

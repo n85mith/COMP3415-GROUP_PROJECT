@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS staff (
     name TEXT NOT NULL,
     password TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('Nurse', 'Clinician', 'Admin')),
-    ward TEXT REFERENCES wards (name)
+    ward TEXT REFERENCES wards (name),
+    reset_requested INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -107,6 +108,9 @@ def _ensure_schema():
             conn.executescript(SCHEMA)
             if is_new:
                 _import_legacy_json(conn)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(staff)")}
+            if "reset_requested" not in cols:
+                conn.execute("ALTER TABLE staff ADD COLUMN reset_requested INTEGER NOT NULL DEFAULT 0")
         finally:
             conn.close()
         _initialised.add(DB_FILE)

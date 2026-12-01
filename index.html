@@ -394,6 +394,22 @@
             <button type="submit">Sign In</button>
         </form>
 
+        <p style="margin-top: 0.75rem; text-align: center;">
+            <button type="button" class="secondary" id="forgot-toggle">Forgot password</button>
+        </p>
+
+        <form id="forgot-form" hidden style="margin-top: 0.75rem; border-top: 1px solid #e2e8f0; padding-top: 0.75rem;">
+            <p class="muted">Enter your username to notify an administrator for a password reset.</p>
+            <div class="error" id="forgot-error" role="alert"></div>
+            <div class="success" id="forgot-success" role="status"></div>
+            <label for="forgot-username">Username</label>
+            <input type="text" id="forgot-username" autocomplete="username" autocapitalize="none" required />
+            <div class="actions">
+                <button type="submit" id="forgot-submit">Request Password Reset</button>
+                <button type="button" class="secondary" id="forgot-cancel">Cancel</button>
+            </div>
+        </form>
+
         <div class="demo-box">
             <strong>Local demo accounts</strong><br />
             Nurse <code>nurse</code> · Charge nurse <code>clinician</code> · Admin <code>admin</code><br />
@@ -419,6 +435,16 @@
                     <div class="error" id="staff-error" role="alert"></div>
                     <div class="success" id="staff-success" role="status"></div>
                     <div id="staff-list" role="region" aria-label="Staff accounts"></div>
+                    <form id="reset-staff-form" class="panel" hidden novalidate style="margin-top: 0.75rem;">
+                        <h4 style="margin-top: 0;">Reset password for <span id="reset-target-user"></span></h4>
+                        <label for="reset-new-password">New temporary password</label>
+                        <input type="password" id="reset-new-password" autocomplete="new-password" required/>
+                        <p class="muted">12-128 characters. Must not contain the username or be a common password.</p>
+                        <div class="actions">
+                            <button type="submit" id="reset-staff-submit">Set New Password</button>
+                            <button type="button" class="secondary" id="reset-staff-cancel">Cancel</button>
+                        </div>
+                    </form>
                 </section>
                 <section aria-labelledby="ward-admin-heading">
                     <h3 id="ward-admin-heading">Managed wards</h3>
@@ -813,7 +839,9 @@
             patient_created: 'Patient added', patient_updated: 'Patient updated',
             observation_recorded: 'Observation recorded', escalation_created: 'Escalation raised',
             escalation_acknowledged: 'Escalation acknowledged', staff_created: 'Staff account created',
-            ward_created: 'Ward created'
+            ward_created: 'Ward created',
+            password_reset_requested: 'Password reset requested',
+            password_reset_completed: 'Password reset by admin', 
         };
 
         async function refreshAudit() {
@@ -862,7 +890,7 @@
             table.setAttribute('aria-label', 'Staff accounts');
             const thead = table.createTHead();
             const header = thead.insertRow();
-            for (const label of ['Username', 'Full name', 'Role', 'Ward']) {
+            for (const label of ['Username', 'Full name', 'Role', 'Ward', 'Password reset']) {
                 const th = document.createElement('th');
                 th.scope = 'col';
                 th.textContent = label;
@@ -880,6 +908,19 @@
                     const td = tr.insertCell();
                     td.textContent = String(value);
                 }
+                const actionTd = tr.insertCell();
+                if (row.reset_requested) {
+                    const badge = document.createElement('span');
+                    badge.className = 'risk risk-High';
+                    badge.textContent = 'Requested';
+                    actionTd.append(badge, ' ');
+                }
+                const resetBtn = document.createElement('button');
+                resetBtn.type = 'button';
+                resetBtn.className = 'secondary';
+                resetBtn.textContent = 'Reset password';
+                resetBtn.addEventListener('click', () => openStaffReset(row.username));
+                actionTd.append(resetBtn);
             }
             staffList.append(table);
         }
@@ -1613,6 +1654,99 @@
             } finally {
                 patientSubmit.disabled = false;
                 patientCancel.disabled = false;
+            }
+        });
+        const forgotToggle = document.getElementById('forgot-toggle');
+        const forgotForm = document.getElementById('forgot-form');
+        const forgotError = document.getElementById('forgot-error');
+        const forgotSuccess = document.getElementById('forgot-success');
+
+        forgotToggle.addEventListener('click', () => {
+            forgotError.style.display = 'none';
+            forgotSuccess.style.display = 'none';
+            forgotForm.hidden = !forgotForm.hidden;
+            if (!forgotForm.hidden) {
+                document.getElementById('forgot-username').value = usernameInput.value.trim();
+                document.getElementById('forgot-username').focus();
+            }
+        });
+
+        document.getElementById('forgot-cancel').addEventListener('click', () => {
+            forgotForm.hidden = true;
+        });
+
+        forgotForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            forgotError.style.display = 'none';
+            forgotSuccess.style.display = 'none';
+            const username = document.getElementById('forgot-username').value.trim();
+            if (!username) {
+                showMessage(forgotError, 'Please enter your username.');
+                return;
+            }
+            try {
+                const res = await fetch('/api/forgot-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    showMessage(forgotError, readApiError(data, 'Unable to submit password reset request.'));
+                    return;
+                }
+                forgotForm.reset();
+                showMessage(forgotSuccess, data.detail || 'Administrator notified.');
+            } catch {
+                showMessage(forgotError, 'Unable to reach the server. Check your connection and try again.');
+            }
+        });
+
+        const resetStaffForm = document.getElementById('reset-staff-form');
+        let resetTargetUsername = null;
+
+        function openStaffReset(username) {
+            resetTargetUsername = username;
+            staffError.style.display = 'none';
+            staffSuccess.style.display = 'none';
+            document.getElementById('reset-target-user').textContent = username;
+            document.getElementById('reset-new-password').value = '';
+            resetStaffForm.hidden = false;
+            document.getElementById('reset-new-password').focus();
+        }
+
+        document.getElementById('reset-staff-cancel').addEventListener('click', () =>{
+            resetTargetUsername = null;
+            resetStaffForm.hidden = true;
+        });
+         
+        resetStaffForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (!resetTargetUsername) return;
+            staffError.style.display = 'none';
+            staffSuccess.style.display = 'none';
+            const password = document.getElementById('reset-new-password').value;
+            try{
+                const res = await apiFetch(`/api/admin/staff/${encodeURIComponent(resetTargetUsername)}/reset-password`,{
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    showMessage(staffError, readApiError(data, 'Unable to reset password.'));
+                    return;
+                }
+                const doneUser = resetTargetUsername;
+                resetTargetUsername = null;
+                resetStaffForm.hidden = true;
+                resetStaffForm.reset();
+                showMessage(staffSuccess, `Password updated for ${doneUser}.`);
+                await refreshAdmin();
+            } catch (error) {
+                if (!(error instanceof SessionEndedError)) {
+                    showMessage(staffError, 'Unable to reset password.');
+                }
             }
         });
     </script>

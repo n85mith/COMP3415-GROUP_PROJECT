@@ -8,6 +8,8 @@ ACTIONS = (
     "patient_created", "patient_updated", "observation_recorded",
     "escalation_created", "escalation_acknowledged",
     "staff_created", "ward_created",
+    "password_reset_requested",
+    "password_reset_completed"
 )
 
 
