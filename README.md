@@ -1,9 +1,9 @@
 # CareSight: Explainable Early Warning Score and Escalation Platform
 
 ## Project Overview
-**CareSight** is a ward-based clinical web application. Nurses record a patient's seven vital signs, and CareSight immediately calculates the **NEWS2** (National Early Warning Score 2, SpO2 Scale 1) sub-scores, the total, the risk level, the recommended clinical response and when the next observation is due. Every score is shown with its full breakdown, so staff can see *why* a patient scored as they did. All patient data is synthetic. CareSight is an educational simulation and is not for clinical use.
+**CareSight** is a ward-based web application for a clinical simulation. Nurses and clinicians record seven observations, and CareSight calculates the **NEWS2** (National Early Warning Score 2, SpO2 Scale 1) sub-scores, total, risk level, recommended response and next observation time. Staff can see the breakdown behind each score. Use synthetic patient data only. CareSight is an educational simulation and is not for clinical use.
 
-The full requirements, user stories and plan are in the P1 report. The architecture, test plan, backlog and iteration review for P2 are in [`docs/`](docs/).
+The full requirements, user stories and plan are in the P1 report. See the [P4 architecture](docs/ARCHITECTURE.md), [testing notes](docs/TESTING.md) and [backlog](docs/BACKLOG.md) for the current implementation, and the [P2 iteration review](docs/ITERATION_REVIEW.md) for earlier context.
 
 ---
 
@@ -24,14 +24,13 @@ Repository: https://github.com/n85mith/COMP3415-GROUP_PROJECT
 
 | User story | Feature | Where |
 | :--- | :--- | :--- |
-| US-01 | Login with expiring session tokens stored in the database (they survive a restart), server-side Nurse / Clinician / Admin role checks, account lockout and sign-in rate limiting | `auth.py`, `security.py`, `main.py`, `index.html` |
+| US-01 | Login with expiring bearer tokens, server-side Nurse / Clinician / Admin role checks, account lockout and sign-in rate limiting. Sessions survive server restarts when the database is preserved | `auth.py`, `security.py`, `main.py`, `index.html` |
 | US-02 | Create, view, list and edit patients (ID, name, ward, bed); duplicate IDs and occupied beds get rejected; a ward list shows each patient's latest score, risk level and open escalation count, filterable by ward | `patients.py`, `main.py`, `index.html` |
 | US-03 | Record the seven observations with validation, timestamp and recorder; invalid or incomplete sets are rejected and nothing is saved | `observations.py`, `main.py` |
 | US-04 | One NEWS2 scorer per parameter behind a common interface, with thresholds in one file | `scoring/scorers.py`, `scoring/bands.py` |
 | US-05 | Total score, risk level (Low / Low-medium / Medium / High), observation frequency and next-due time | `scoring/risk.py`, `scoring/news2.py` |
 | US-06 | Score breakdown with raw values, sub-scores and total; parameters scoring 3 are highlighted | `index.html`, `scoring/news2.py` |
-| US-07 | Observations with a total of 5+ or any single 3 create an Open escalation, routed by risk level (High: critical care outreach, Medium: ward doctor or acute care team, Low-medium: ward doctor) and tagged with the patient's ward; clinicians see open escalations by risk level, then oldest first, filterable by ward; configured recipients receive a best-effort email notification | `escalations.py`, `notifications.py`, `main.py`, `index.html` |
-| US-07 (UI) | Escalation inbox coloured by risk level, filterable by status | `index.html` |
+| US-07 | A total of 5 or more, or a sub-score of 3, creates an open escalation tagged with the patient's ward and a response team based on risk. The clinician inbox sorts by risk, then oldest first, and filters by status. The API also filters by ward. Optional email goes to configured recipients on a best-effort basis | `escalations.py`, `notifications.py`, `main.py`, `index.html` |
 | US-08 | Clinicians acknowledge an open escalation with a required response note from the inbox; the record keeps who acknowledged it and when; an escalation can only be acknowledged once | `escalations.py`, `main.py`, `index.html` |
 | US-09 | Ward list shows when each patient's next observation is due and flags overdue patients | `index.html` |
 | US-10 | Per-patient NEWS2 score trend chart, with a text alternative for screen readers | `index.html` |
@@ -44,35 +43,44 @@ Not yet built: export (US-13). See [`docs/BACKLOG.md`](docs/BACKLOG.md).
 
 ## Running the system
 
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer. CI and Render use Python 3.12.
 
 ```bash
 # 1. Create a virtual environment and install dependencies
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
 
 # 2. Start the web app
-uvicorn main:app --reload
+python -m uvicorn main:app --reload
 ```
 
-Open http://127.0.0.1:8000 and sign in with a demo account. (If Windows reports an error about port 8000, use another port: `uvicorn main:app --port 8765` and open http://127.0.0.1:8765.)
+On Windows PowerShell, run the virtual environment's Python directly after `python -m venv .venv`.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload
+```
+
+Open [the local app](http://127.0.0.1:8000/) and sign in with a demo account. If port 8000 is busy, add `--port 8765` to the server command and open [port 8765](http://127.0.0.1:8765/).
 
 | Role | Username | Password |
 | :--- | :--- | :--- |
 | Nurse | `nurse` | `password123` |
-| Clinician | `clinician` | `password123` |
+| Charge nurse (Clinician in the API) | `clinician` | `password123` |
 | Admin | `admin` | `password123` |
 
-Nurse and Clinician accounts can record and read observations. Admin accounts are reserved for administration and cannot access clinical endpoints. Patient self-registration has been removed. From **Ward List**, open **Add patient** to create a synthetic record. Use the row’s **Observe** action or select the patient under **Record Observation**, then enter the seven observations and choose **Save & Score**. The UI labels the current Clinician role **Charge nurse**. Observations are only allowed for patients that exist. If the observation needs escalation (for example consciousness `V`), an alert is shown and the escalation appears under **Open Escalations** when signed in as `clinician`. Interactive API documentation is at http://127.0.0.1:8000/docs.
+Nurses and clinicians can create and edit patients and record and read observations. In **Ward List**, choose **Add patient** to create a synthetic record. Use the row's **Edit** action to update it, or **Observe** to enter the seven observations and choose **Save & Score**. Observations require an existing patient. A qualifying observation shows an alert and adds an entry under **Open Escalations** for the Charge nurse.
+
+The Admin role has access to administration. Staff accounts are created by Admins. Open [the interactive API docs](http://127.0.0.1:8000/docs) on the port used by your local server.
 
 **Command-line entry** (no web server needed): `python observations.py`
 
-All data is stored in a SQLite database, `caresight.db`, next to the code (ignored by git). Set `CARESIGHT_DB` to use a different file. If old `patients.json`, `observations.json`, `escalations.json` or `staff.json` files are present when the database is first created, their data is imported once and the JSON files are left untouched.
+Patient records, observations, escalations, staff records, wards, sessions and audit entries are stored in `caresight.db` next to the code. The database is ignored by Git. Set `CARESIGHT_DB` to use a different file. When creating the database, CareSight imports legacy `patients.json`, `observations.json`, `escalations.json` and `staff.json` files found in the database's directory and leaves the originals in place.
 
 ### US-12 staff and ward administration
 
-An Admin can open **Administration** to create wards and staff accounts and to read the audit log. Wards may be used alongside ward names found in existing patient records. New staff passwords must contain 12-128 characters, must not contain the username and must not be a common password. Nurse and Clinician accounts require an existing ward; Admin accounts may omit one.
+An Admin can open **Administration** to create wards and staff accounts and read the audit log. New staff passwords must contain 12–128 characters. The app rejects passwords that contain the username, appear on its common-password list or repeat a single character. Create a ward in **Administration** before assigning it to a Nurse or Clinician account. Admin accounts can omit the ward.
 
 Demo accounts remain available with the usernames and password listed above. Staff accounts are stored (with hashed passwords) in `caresight.db`, which is git-ignored. Do not add real account credentials or the database to Git.
 
@@ -99,9 +107,11 @@ Delivery uses verified STARTTLS and is best-effort via an in-process background 
 
 ## Online demo (Render)
 
-`render.yaml` deploys the app as a free Render web service from `main`. In Render choose **New → Blueprint**, connect this repository and apply. Every push to `main` redeploys. The free service sleeps when idle (the first visit takes about a minute) and its disk is temporary, so the demo database is reset on each restart or deploy. Only use synthetic data and the demo accounts. E-mail stays disabled unless `CARESIGHT_EMAIL_ENABLED`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` and `ESCALATION_RECIPIENTS` are set in the Render dashboard (never in the repository).
+In Render, choose **New → Blueprint**, connect this repository and apply [`render.yaml`](render.yaml). The Blueprint configures a free web service and triggers a deploy when `main` changes. After the service goes idle, the first request can take about a minute. SQLite data, including demo records and sessions, is lost when the service spins down, restarts or redeploys. Use synthetic data only. The built-in demo accounts, including Admin, use publicly documented credentials. [Render free web service limits](https://render.com/docs/free#free-web-services)
 
-The server runs with `--proxy-headers` so sign-in limits apply to each visitor's address rather than to Render's proxy.
+Keep Gmail notifications disabled on Render Free. CareSight uses SMTP port `587`, which the free plan blocks. The escalation inbox still works. Follow the local email setup above to demo delivery. [Render outbound port limits](https://render.com/docs/free#other-limitations)
+
+The Blueprint enables forwarded headers for client IP detection. Per-IP sign-in limits depend on the hosting proxy supplying a trustworthy client address.
 
 ## Running the tests
 
@@ -110,8 +120,7 @@ pytest -v          # backend tests
 flake8 .           # lint (also run in CI)
 ```
 
-The test plan and the mapping from user stories to tests are in [`docs/TESTING.md`](docs/TESTING.md). GitHub Actions runs lint and the tests on every push and pull request (`.github/workflows/ci.yml`).
-
+The [test plan](docs/TESTING.md) maps user stories to test coverage. GitHub Actions runs lint, backend tests and browser tests on pushes to `main` and on pull requests. [CI workflow](.github/workflows/ci.yml)
 
 Browser tests run separately with Node.js 20 or newer and the Python dependencies installed.
 
@@ -123,13 +132,15 @@ npm run test:browser
 
 Playwright starts an isolated FastAPI server on port 8767 with temporary storage. It uses the repository's `.venv` when available. Set `CARESIGHT_PYTHON` to select a different Python executable.
 
-The patient edit form uses `PATCH /api/patients/{patient_id}` with any of `name`, `ward` and `bed` in the JSON body. It returns the updated patient record, `404` for an unknown patient, `409` when the bed is taken and `422` for invalid fields, using the existing field error format. The browser tests still stub the update so they can also check the unavailable-route message.
+## API notes
+
+The patient edit form sends `PATCH /api/patients/{patient_id}` with one or more of `name`, `ward` and `bed` in the JSON body. The API returns the updated record, `404` for an unknown patient, `409` for an occupied bed or `422` for invalid input. Backend tests exercise the real update endpoint. The browser edit test uses stubbed responses to cover both a successful edit and an unavailable route.
 
 ### Escalation API
 
 | Method and path | Role | Purpose |
 | :--- | :--- | :--- |
-| `GET /api/escalations?status=Open&ward=` | Clinician | List escalations (`status` is `Open`, `Acknowledged` or empty for all) |
+| `GET /api/escalations` | Clinician | Filter by optional `ward` and `status`. Status defaults to `Open`, accepts `Acknowledged` and can be empty to list all statuses |
 | `GET /api/escalations/{id}` | Clinician | One escalation with patient name, ward and bed |
 | `POST /api/escalations/{id}/acknowledge` | Clinician | Body `{"response_note": "..."}`. Returns the updated escalation; `409` if already acknowledged, `422` if the note is missing or over 1000 characters |
 
@@ -137,9 +148,9 @@ The patient edit form uses `PATCH /api/patients/{patient_id}` with any of `name`
 
 ```
 auth.py             Shared session management and require_role dependency
-main.py             FastAPI app: login, logout, patient, ward list, observation, history and escalation endpoints
+main.py             FastAPI routes for authentication, clinical workflows and administration
 db.py               SQLite connection, schema and one-time import of old JSON data
-index.html          Single-page UI: sign in, ward list, add patient, observation entry, score breakdown
+index.html          Sign-in, ward list, patient forms, observation entry, escalation inbox and administration
 observations.py     Observation fields, validation and storage (also a CLI)
 patients.py         Patient records (ID, name, ward, bed): create, update, list
 escalations.py      Creates, routes, lists and acknowledges escalations from the scoring result
@@ -153,6 +164,7 @@ scoring/
   risk.py           Risk level, frequency, escalation decision
   news2.py          Aggregates sub-scores into the full result
 tests/              pytest suites
+browser_tests/      Playwright suites and isolated test server
 docs/               Architecture, testing plan, backlog, iteration review
 ```
 
@@ -167,16 +179,16 @@ docs/               Architecture, testing plan, backlog, iteration review
 
 ## Authentication
 
-Login returns an eight-hour bearer token. The browser holds it in memory, so refreshing requires signing in again. Sign out revokes the token on the server. Sessions are stored in the database (only a hash of each token), so a server restart does not sign people out. See [the shared authentication helper](docs/AUTH.md) for endpoint integration, the access matrix and the security measures.
+Login returns an eight-hour bearer token. The browser holds it in page memory, so refreshing requires signing in again. Signing out revokes the token on the server. The database stores a hash of each token, so unexpired sessions survive a server restart when the database is preserved. See [the shared authentication helper](docs/AUTH.md) for endpoint integration, the access matrix and the security measures.
 
 ### Security measures
 
 | Threat | Protection |
 | :--- | :--- |
-| Password guessing | 5 failed sign-ins lock that username for 15 minutes; 20 failed sign-ins from one address in 15 minutes block that address. Both return `429` with `Retry-After`. Unknown usernames behave exactly like real ones. |
+| Password guessing | Five failures for a username within 15 minutes lock it for 15 minutes. Twenty failures from one address within 15 minutes trigger an address limit. Requests blocked by either limit return `429` with `Retry-After`. Unknown usernames receive the same generic error as incorrect passwords. |
 | Weak passwords | Staff passwords: 12-128 characters, not containing the username, not a common password. Stored as salted PBKDF2 hashes. |
-| Cross-site scripting (XSS) | All data is escaped before display; the page has no inline event handlers; a Content-Security-Policy only allows the page's own script (by SHA-256 hash). |
-| Cross-site request forgery (CSRF) | Not possible by design: the API only accepts the token in the `Authorization` header, never from cookies, and sends no CORS permission to other sites. |
+| Cross-site scripting (XSS) | The UI escapes dynamic text or inserts it as text. A Content Security Policy allows the page's scripts by SHA-256 hash and blocks inline event handlers. |
+| Cross-site request forgery (CSRF) | Protected requests require an explicit bearer token in the `Authorization` header. The browser does not attach it as a cookie, and the API does not enable cross-origin access through CORS. |
 | Clickjacking, MIME sniffing, leaks | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on the API. |
 | Accountability | Audit log of sign-ins (including failures and lockouts) and every change to patients, observations, escalations, staff and wards. |
 
