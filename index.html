@@ -294,6 +294,17 @@
         }
 
         .dashboard-header { justify-content: space-between; }
+        .audit-filters {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 0.5rem 0.75rem;
+            align-items: end;
+            margin-bottom: 0.75rem;
+        }
+        .audit-filters label { margin-top: 0; }
+        .audit-filters .actions { grid-column: 1 / -1; }
+        .pager { justify-content: space-between; margin-top: 0.5rem; }
+        .locked { color: #991b1b; font-weight: 600; }
         .workspace-nav { margin: 1rem 0; }
         .workspace-nav button, .dashboard-header button, .actions button { width: auto; }
 
@@ -396,7 +407,7 @@
 
         <div class="demo-box">
             <strong>Local demo accounts</strong><br />
-            Nurse <code>nurse</code> · Charge nurse <code>clinician</code> · Admin <code>admin</code><br />
+            Nurse <code>nurse</code> · Doctor <code>doctor</code><br />
             Demo password <code>password123</code>
         </div>
     </main>
@@ -440,9 +451,8 @@
                     <label for="staff-role">Role</label>
                     <select id="staff-role" required>
                         <option value="">Select a role...</option>
-                        <option value="Nurse">Nurse</option>
-                        <option value="Clinician">Clinician</option>
-                        <option value="Admin">Admin</option>
+                        <option value="Nurse">Nurse (ward staff)</option>
+                        <option value="Doctor">Doctor (all wards and administration)</option>
                     </select>
                     <label for="staff-ward">Ward</label>
                     <select id="staff-ward">
@@ -457,13 +467,53 @@
                     <button id="admin-ward-submit" type="submit">Create Ward</button>
                 </form>
             </div>
+            <section aria-labelledby="signin-heading">
+                <div class="section-head">
+                    <h3 id="signin-heading">Failed sign-ins (last 24 hours)</h3>
+                    <button id="signin-refresh" type="button" class="secondary">Refresh failed sign-ins</button>
+                </div>
+                <p class="muted" id="signin-total" role="status"></p>
+                <div class="error" id="signin-error" role="alert"></div>
+                <div id="signin-summary" role="region" aria-label="Failed sign-ins by username" tabindex="0" style="overflow-x: auto;"></div>
+            </section>
             <section aria-labelledby="audit-heading">
                 <div class="section-head">
                     <h3 id="audit-heading">Audit log</h3>
                     <button id="audit-refresh" type="button" class="secondary">Refresh audit log</button>
                 </div>
-                <p class="muted">The 50 most recent actions, newest first.</p>
+                <form id="audit-filters" class="audit-filters" novalidate aria-label="Filter the audit log">
+                    <div>
+                        <label for="audit-action">Audit action</label>
+                        <select id="audit-action">
+                            <option value="">All actions</option>
+                            <option value="__failed">Failed sign-ins only</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="audit-user">Audit user</label>
+                        <input type="text" id="audit-user" autocomplete="off" autocapitalize="none" maxlength="100" />
+                    </div>
+                    <div>
+                        <label for="audit-since">From date</label>
+                        <input type="date" id="audit-since" />
+                    </div>
+                    <div>
+                        <label for="audit-until">To date</label>
+                        <input type="date" id="audit-until" />
+                    </div>
+                    <div class="actions">
+                        <button type="submit">Apply filters</button>
+                        <button type="button" id="audit-clear" class="secondary">Clear filters</button>
+                    </div>
+                </form>
+                <div class="error" id="audit-error" role="alert"></div>
                 <div id="audit-list" role="region" aria-label="Audit log" tabindex="0" style="overflow-x: auto;"></div>
+                <div class="actions pager">
+                    <button type="button" id="audit-prev" class="secondary">Previous page</button>
+                    <span id="audit-page" class="muted" role="status"></span>
+                    <button type="button" id="audit-next" class="secondary">Next page</button>
+                </div>
+                <p class="muted">Newest first, 25 per page. Entries older than 90 days are removed automatically.</p>
             </section>
         </section>
 
@@ -478,8 +528,10 @@
                         <option value="">All</option>
                     </select>
                     <button id="esc-refresh" type="button">Refresh</button>
+                    <button id="esc-export" type="button" class="secondary">Download CSV</button>
                 </div>
             </div>
+            <div class="error" id="esc-error" role="alert"></div>
             <div id="esc-list"></div>
             <section id="ack-panel" class="panel" hidden aria-labelledby="ack-heading">
                 <h3 id="ack-heading" style="margin-top: 0; font-size: 1rem; color: #1e3a8a;">Respond to Escalation</h3>
@@ -634,8 +686,10 @@
         let currentRole = null;
         let sessionTimer;
 
-        function isChargeNurse(role) {
-            return role === 'Clinician' || role === 'Charge Nurse';
+        const CLINICAL_ROLES = ['Nurse', 'Doctor'];
+
+        function isClinical(role) {
+            return CLINICAL_ROLES.includes(role);
         }
 
         function showMessage(element, message) {
@@ -700,11 +754,9 @@
         function showDashboard(user) {
             sessionToken = user.access_token;
             currentRole = user.role;
-            const chargeNurse = isChargeNurse(user.role);
-            const isStaff = user.role === 'Nurse' || chargeNurse;
-            const available = isStaff ? ['patients', 'observations'] : [];
-            if (chargeNurse) available.push('escalations');
-            if (user.role === 'Admin') available.push('admin');
+            const isStaff = isClinical(user.role);
+            const available = isStaff ? ['patients', 'observations', 'escalations'] : [];
+            if (user.role === 'Doctor') available.push('admin');
 
             if (!available.length) {
                 clearSession('Your account does not have a CareSight workspace.');
@@ -714,7 +766,8 @@
             loginForm.reset();
             sessionError.style.display = 'none';
             showView('dashboard');
-            document.getElementById('user-role').textContent = chargeNurse ? 'Charge nurse' : user.role;
+            document.getElementById('user-role').textContent = user.ward && user.role === 'Nurse'
+                ? `${user.role} · ${user.ward}` : user.role;
             const welcome = document.getElementById('welcome-name');
             welcome.textContent = `Welcome, ${user.name}`;
 
@@ -730,7 +783,7 @@
             showPanel(available[0], false);
             welcome.focus();
             if (isStaff) refreshPatients();
-            if (user.role === 'Admin') refreshAdmin();
+            if (user.role === 'Doctor') refreshAdmin();
 
             const token = sessionToken;
             if (Number.isFinite(user.expires_in) && user.expires_in > 0) {
@@ -806,29 +859,72 @@
             wardListManaged.replaceChildren();
             staffWard.replaceChildren(new Option('No ward', ''));
             document.getElementById('audit-list').replaceChildren();
+            document.getElementById('signin-summary').replaceChildren();
+            document.getElementById('signin-total').textContent = '';
+            document.getElementById('audit-page').textContent = '';
+            document.getElementById('audit-filters').reset();
+            auditOffset = 0;
         }
 
         const AUDIT_LABELS = {
             login: 'Signed in', login_failed: 'Failed sign-in', login_locked: 'Account locked', logout: 'Signed out',
             patient_created: 'Patient added', patient_updated: 'Patient updated',
             observation_recorded: 'Observation recorded', escalation_created: 'Escalation raised',
-            escalation_acknowledged: 'Escalation acknowledged', staff_created: 'Staff account created',
-            ward_created: 'Ward created'
+            escalation_acknowledged: 'Escalation acknowledged', escalations_exported: 'Escalations exported',
+            staff_created: 'Staff account created', ward_created: 'Ward created', account_unlocked: 'Account unlocked'
         };
+        const AUDIT_PAGE_SIZE = 25;
+        let auditOffset = 0;
+        const auditFilters = document.getElementById('audit-filters');
+        const auditAction = document.getElementById('audit-action');
+        const auditUser = document.getElementById('audit-user');
+        const auditPrev = document.getElementById('audit-prev');
+        const auditNext = document.getElementById('audit-next');
+        auditAction.append(...Object.entries(AUDIT_LABELS).map(([value, label]) => new Option(label, value)));
+
+        function auditQuery() {
+            const params = new URLSearchParams({ limit: AUDIT_PAGE_SIZE, offset: auditOffset });
+            if (auditAction.value === '__failed') params.set('failed_only', 'true');
+            else if (auditAction.value) params.set('action', auditAction.value);
+            if (auditUser.value.trim()) params.set('username', auditUser.value.trim());
+            for (const [id, key] of [['audit-since', 'since'], ['audit-until', 'until']]) {
+                const value = document.getElementById(id).value;
+                if (value) params.set(key, value);
+            }
+            return params.toString();
+        }
+
+        function updateAuditPager(total, count) {
+            document.getElementById('audit-page').textContent = total
+                ? `Showing ${auditOffset + 1}-${auditOffset + count} of ${total}`
+                : 'No matching entries.';
+            auditPrev.disabled = auditOffset === 0;
+            auditNext.disabled = auditOffset + count >= total;
+        }
 
         async function refreshAudit() {
             const list = document.getElementById('audit-list');
-            const res = await apiFetch('/api/admin/audit?limit=50');
+            const error = document.getElementById('audit-error');
+            error.style.display = 'none';
+            const res = await apiFetch(`/api/admin/audit?${auditQuery()}`);
             if (!res.ok) {
-                list.innerHTML = '<p class="muted">Unable to load the audit log.</p>';
+                const data = await res.json().catch(() => ({}));
+                showMessage(error, readApiError(data, 'Unable to load the audit log. Check the filters and try again.'));
+                list.replaceChildren();
+                updateAuditPager(0, 0);
                 return;
             }
-            const entries = await res.json();
-            if (!entries.length) {
-                list.innerHTML = '<p class="muted">No actions recorded yet.</p>';
+            const page = await res.json();
+            if (!page.entries.length && page.total > 0 && auditOffset > 0) {
+                auditOffset = Math.floor((page.total - 1) / AUDIT_PAGE_SIZE) * AUDIT_PAGE_SIZE;
+                return refreshAudit();
+            }
+            updateAuditPager(page.total, page.entries.length);
+            if (!page.entries.length) {
+                list.innerHTML = '<p class="muted">No actions match these filters.</p>';
                 return;
             }
-            const rows = entries.map(entry => {
+            const rows = page.entries.map(entry => {
                 const when = new Date(entry.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'medium' });
                 const details = Object.entries(entry.details || {})
                     .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`).join('; ');
@@ -842,7 +938,155 @@
                 <tbody>${rows}</tbody></table>`;
         }
 
+        function signInStatus(account) {
+            if (account.locked_for_seconds > 0) {
+                const minutes = Math.max(1, Math.ceil(account.locked_for_seconds / 60));
+                return [`Locked (${minutes} min left)`, true];
+            }
+            if (account.lockouts > 0) return [`Was locked ${account.lockouts} time${account.lockouts === 1 ? '' : 's'}`, false];
+            return ['Not locked', false];
+        }
+
+        async function refreshSignIns() {
+            const box = document.getElementById('signin-summary');
+            const total = document.getElementById('signin-total');
+            const error = document.getElementById('signin-error');
+            error.style.display = 'none';
+            const res = await apiFetch('/api/admin/audit/failed-sign-ins?hours=24');
+            if (!res.ok) {
+                box.replaceChildren();
+                total.textContent = '';
+                showMessage(error, 'Unable to load failed sign-ins.');
+                return;
+            }
+            const summary = await res.json();
+            box.replaceChildren();
+            if (!summary.total_attempts) {
+                total.textContent = 'No failed sign-ins in the last 24 hours.';
+                return;
+            }
+            const shown = summary.accounts.length < summary.total_accounts
+                ? ` The ${summary.accounts.length} usernames with the most attempts are shown.` : '';
+            total.textContent = `${summary.total_attempts} failed attempt${summary.total_attempts === 1 ? '' : 's'} on `
+                + `${summary.total_accounts} username${summary.total_accounts === 1 ? '' : 's'}; each username is one row.${shown}`;
+
+            const table = document.createElement('table');
+            table.className = 'breakdown';
+            table.setAttribute('aria-label', 'Failed sign-ins by username');
+            const header = table.createTHead().insertRow();
+            for (const label of ['Username', 'Attempts', 'Last attempt', 'Addresses', 'Status', 'Actions']) {
+                const th = document.createElement('th');
+                th.scope = 'col';
+                th.textContent = label;
+                header.append(th);
+            }
+            const body = table.createTBody();
+            for (const account of summary.accounts) {
+                const row = body.insertRow();
+                const name = account.username || '';
+                const [status, locked] = signInStatus(account);
+                const values = [
+                    name ? (account.known_account ? name : `${name} (no such account)`) : '(blank)',
+                    account.attempts,
+                    new Date(account.last_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'medium' }),
+                    account.addresses,
+                    status,
+                ];
+                for (const value of values) row.insertCell().textContent = String(value);
+                if (locked) row.cells[4].className = 'locked';
+                const actions = row.insertCell();
+                actions.className = 'actions';
+                const view = document.createElement('button');
+                view.type = 'button';
+                view.className = 'secondary';
+                view.textContent = 'View attempts';
+                view.dataset.auditUser = name;
+                view.setAttribute('aria-label', `View failed sign-ins for ${name || 'blank username'}`);
+                actions.append(view);
+                if (locked) {
+                    const unlock = document.createElement('button');
+                    unlock.type = 'button';
+                    unlock.textContent = 'Unlock';
+                    unlock.dataset.unlockUser = name;
+                    unlock.setAttribute('aria-label', `Unlock ${name}`);
+                    actions.append(unlock);
+                }
+            }
+            box.append(table);
+        }
+
+        document.getElementById('signin-summary').addEventListener('click', async (event) => {
+            const view = event.target.closest('button[data-audit-user]');
+            if (view) {
+                auditAction.value = '__failed';
+                auditUser.value = view.dataset.auditUser;
+                auditOffset = 0;
+                await refreshAudit().catch(() => {});
+                document.getElementById('audit-heading').scrollIntoView({ block: 'start' });
+                return;
+            }
+            const unlock = event.target.closest('button[data-unlock-user]');
+            if (!unlock) return;
+            unlock.disabled = true;
+            try {
+                const res = await apiFetch(`/api/admin/accounts/${encodeURIComponent(unlock.dataset.unlockUser)}/unlock`,
+                    { method: 'POST' });
+                if (!res.ok) throw new Error('Unlock failed');
+                await Promise.all([refreshSignIns(), refreshAudit()]);
+            } catch (error) {
+                if (!(error instanceof SessionEndedError)) {
+                    showMessage(document.getElementById('signin-error'), 'Unable to unlock this account.');
+                    unlock.disabled = false;
+                }
+            }
+        });
+
+        auditFilters.addEventListener('submit', (event) => {
+            event.preventDefault();
+            auditOffset = 0;
+            refreshAudit().catch(() => {});
+        });
+        document.getElementById('audit-clear').addEventListener('click', () => {
+            auditFilters.reset();
+            auditOffset = 0;
+            refreshAudit().catch(() => {});
+        });
+        auditPrev.addEventListener('click', () => {
+            auditOffset = Math.max(0, auditOffset - AUDIT_PAGE_SIZE);
+            refreshAudit().catch(() => {});
+        });
+        auditNext.addEventListener('click', () => {
+            auditOffset += AUDIT_PAGE_SIZE;
+            refreshAudit().catch(() => {});
+        });
         document.getElementById('audit-refresh').addEventListener('click', () => refreshAudit().catch(() => {}));
+        document.getElementById('signin-refresh').addEventListener('click', () => refreshSignIns().catch(() => {}));
+
+        document.getElementById('esc-export').addEventListener('click', async (event) => {
+            const button = event.currentTarget;
+            const error = document.getElementById('esc-error');
+            error.style.display = 'none';
+            button.disabled = true;
+            try {
+                const status = document.getElementById('esc-status-filter').value;
+                const res = await apiFetch(`/api/escalations/export?status=${encodeURIComponent(status)}`);
+                if (!res.ok) throw new Error('Export failed');
+                const blob = await res.blob();
+                const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = match ? match[1] : 'caresight-escalations.csv';
+                document.body.append(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (err) {
+                if (!(err instanceof SessionEndedError)) showMessage(error, 'Unable to download the escalation summary.');
+            } finally {
+                button.disabled = false;
+            }
+        });
 
         function readApiError(data, fallback) {
             return typeof data.detail === 'string' ? data.detail : fallback;
@@ -874,7 +1118,7 @@
                 for (const value of [
                     row.username,
                     row.name,
-                    row.role === 'Clinician' ? 'Charge nurse' : row.role,
+                    row.role,
                     row.ward || '-',
                 ]) {
                     const td = tr.insertCell();
@@ -903,7 +1147,7 @@
         }
 
         async function refreshAdmin() {
-            if (currentRole !== 'Admin') return;
+            if (currentRole !== 'Doctor') return;
             try {
                 const [staffResponse, wardResponse] = await Promise.all([
                     apiFetch('/api/admin/staff'),
@@ -915,6 +1159,7 @@
                 renderStaff(staffRows);
                 renderManagedWards(wardRows);
                 refreshAudit().catch(() => {});
+                refreshSignIns().catch(() => {});
                 staffWard.replaceChildren(
                     new Option('No ward', ''),
                     ...wardRows.map(ward => new Option(ward, ward)),
@@ -927,7 +1172,7 @@
         }
 
         staffRole.addEventListener('change', () => {
-            const requiresWard = staffRole.value === 'Nurse' || staffRole.value === 'Clinician';
+            const requiresWard = staffRole.value === 'Nurse';
             staffWard.required = requiresWard;
         });
 
@@ -938,8 +1183,8 @@
             staffSuccess.style.display = 'none';
             if (!staffForm.reportValidity()) return;
             const role = staffRole.value;
-            if ((role === 'Nurse' || role === 'Clinician') && !staffWard.value) {
-                showMessage(staffError, 'Nurses and clinicians must be assigned to a ward.');
+            if (role === 'Nurse' && !staffWard.value) {
+                showMessage(staffError, 'Nurses must be assigned to a ward.');
                 staffWard.focus();
                 return;
             }
@@ -1114,7 +1359,7 @@
                 renderScore(data.score, data.escalation);
                 if (!document.getElementById('observations-panel').hidden) scoreResult.focus();
                 refreshWardList();
-                if (isChargeNurse(currentRole)) loadEscalations().catch(() => {});
+                if (isClinical(currentRole)) loadEscalations().catch(() => {});
                 if (trendPatient === body.patient_id) loadScoreTrend(body.patient_id).catch(() => {});
             } catch (error) {
                 if (!(error instanceof SessionEndedError)) {

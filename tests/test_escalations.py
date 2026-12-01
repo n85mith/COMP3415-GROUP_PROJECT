@@ -134,7 +134,7 @@ def auth_headers(client, username):
 
 
 def test_high_observation_via_api_raises_escalation(client, valid_request):
-    nurse, clinician = auth_headers(client, "nurse"), auth_headers(client, "clinician")
+    nurse, clinician = auth_headers(client, "nurse"), auth_headers(client, "doctor")
     valid_request.update(respiratory_rate=25, consciousness="V", pulse=135)
     body = client.post("/api/observations", json=valid_request, headers=nurse).json()
 
@@ -148,7 +148,7 @@ def test_listed_escalation_includes_patient_details(client, valid_request, patie
     valid_request["consciousness"] = "C"
     client.post("/api/observations", json=valid_request, headers=auth_headers(client, "nurse"))
 
-    listed = client.get("/api/escalations", headers=auth_headers(client, "clinician")).json()
+    listed = client.get("/api/escalations", headers=auth_headers(client, "doctor")).json()
     assert listed[0]["patient_name"] == patient_data["name"]
     assert listed[0]["ward"] == patient_data["ward"]
     assert listed[0]["bed"] == patient_data["bed"]
@@ -157,7 +157,7 @@ def test_listed_escalation_includes_patient_details(client, valid_request, patie
 def test_normal_observation_via_api_has_no_escalation(client, valid_request):
     body = client.post("/api/observations", json=valid_request, headers=auth_headers(client, "nurse")).json()
     assert body["escalation"] is None
-    assert client.get("/api/escalations", headers=auth_headers(client, "clinician")).json() == []
+    assert client.get("/api/escalations", headers=auth_headers(client, "doctor")).json() == []
 
 
 def test_rejected_observation_raises_no_escalation(client, valid_request):
@@ -177,19 +177,19 @@ def test_unknown_patient_raises_no_escalation(client, valid_request):
 def test_list_can_filter_by_status(client, valid_request):
     valid_request["consciousness"] = "C"
     client.post("/api/observations", json=valid_request, headers=auth_headers(client, "nurse"))
-    clinician = auth_headers(client, "clinician")
+    clinician = auth_headers(client, "doctor")
 
     assert len(client.get("/api/escalations?status=Open", headers=clinician).json()) == 1
     assert client.get("/api/escalations?status=Acknowledged", headers=clinician).json() == []
     assert len(client.get("/api/escalations?status=", headers=clinician).json()) == 1
 
 
-@pytest.mark.parametrize("username, expected", [("nurse", 403), ("admin", 403), (None, 401)])
-def test_only_clinicians_can_list_escalations(client, valid_request, username, expected):
+@pytest.mark.parametrize("username, expected", [("nurse", 200), ("doctor", 200), (None, 401)])
+def test_clinical_staff_can_list_escalations(client, valid_request, username, expected):
     valid_request["consciousness"] = "U"
     client.post("/api/observations", json=valid_request, headers=auth_headers(client, "nurse"))
     headers = auth_headers(client, username) if username else {}
 
     response = client.get("/api/escalations", headers=headers)
     assert response.status_code == expected
-    assert "patient_id" not in response.text
+    assert ("patient_id" in response.text) == (expected == 200)

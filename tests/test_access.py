@@ -14,7 +14,7 @@ def login(client, username):
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-@pytest.mark.parametrize("username", ["nurse", "clinician"])
+@pytest.mark.parametrize("username", ["nurse", "doctor"])
 def test_clinical_roles_can_save_and_read(client, valid_request, username):
     headers = login(client, username)
     valid_request["recorded_by"] = "someone-else"
@@ -26,7 +26,7 @@ def test_clinical_roles_can_save_and_read(client, valid_request, username):
     assert len(history.json()) == 1
 
 
-@pytest.mark.parametrize("credential", ["missing", "invalid", "admin", "expired", "revoked"])
+@pytest.mark.parametrize("credential", ["missing", "invalid", "other_ward", "expired", "revoked"])
 @pytest.mark.parametrize("existing_data", [False, True])
 def test_denied_requests_do_not_change_storage(client, valid_request, monkeypatch, credential, existing_data):
     if existing_data:
@@ -37,24 +37,26 @@ def test_denied_requests_do_not_change_storage(client, valid_request, monkeypatc
     elif credential == "invalid":
         headers = {"Authorization": "Bearer forged-token"}
     else:
-        headers = login(client, "admin" if credential == "admin" else "nurse")
-        if credential == "expired":
+        headers = login(client, "nurse")
+        if credential == "other_ward":
+            monkeypatch.setitem(auth.USERS["nurse"], "ward", "Ward B")
+        elif credential == "expired":
             future = auth.time.time() + auth.SESSION_TTL_SECONDS
             monkeypatch.setattr(auth.time, "time", lambda: future)
         elif credential == "revoked":
             assert client.post("/api/logout", headers=headers).status_code == 204
-    valid_request["role"] = "Nurse"
-    expected = 403 if credential == "admin" else 401
+    valid_request["role"] = "Doctor"
+    expected = 403 if credential == "other_ward" else 401
     assert client.post("/api/observations", json=valid_request, headers=headers).status_code == expected
     assert client.get("/api/patients/P-001/observations", headers=headers).status_code == expected
     assert observations.load_observations() == before
 
 
-def test_role_changes_apply_to_existing_sessions(client, valid_request, monkeypatch):
+def test_role_changes_apply_to_existing_sessions(client, monkeypatch):
     headers = login(client, "nurse")
-    monkeypatch.setitem(auth.USERS["nurse"], "role", "Admin")
-    assert client.post("/api/observations", json=valid_request, headers=headers).status_code == 403
-    assert observations.load_observations() == []
+    assert client.get("/api/admin/staff", headers=headers).status_code == 403
+    monkeypatch.setitem(auth.USERS["nurse"], "role", "Doctor")
+    assert client.get("/api/admin/staff", headers=headers).status_code == 200
 
 
 def test_removed_account_cannot_use_existing_session(client, monkeypatch):
@@ -63,7 +65,7 @@ def test_removed_account_cannot_use_existing_session(client, monkeypatch):
     assert client.get("/api/patients/P-001/observations", headers=headers).status_code == 401
 
 
-@pytest.mark.parametrize("username", ["nurse", "clinician", "admin"])
+@pytest.mark.parametrize("username", ["nurse", "doctor"])
 def test_logout_revokes_only_its_session(client, username):
     first = login(client, username)
     second = login(client, username)

@@ -43,9 +43,10 @@ def test_protected_routes_reject_invalid_session(client, method, path):
     assert response.status_code == 401
 
 
-def test_admin_cannot_access_clinical_routes(client, patient_data):
-    headers = login(client, "admin")
+def test_doctor_can_access_clinical_routes(client, patient_data):
+    headers = login(client, "doctor")
 
+    assert client.post("/api/patients", headers=headers, json=patient_data).status_code == 201
     assert client.post("/api/observations", headers=headers, json={
         "patient_id": patient_data["patient_id"],
         "respiratory_rate": 16,
@@ -55,11 +56,11 @@ def test_admin_cannot_access_clinical_routes(client, patient_data):
         "pulse": 70,
         "consciousness": "A",
         "temperature": 37.0,
-    }).status_code == 403
+    }).status_code == 200
 
-    assert client.get("/api/patients", headers=headers).status_code == 403
-    assert client.get("/api/ward-list", headers=headers).status_code == 403
-    assert client.get("/api/escalations", headers=headers).status_code == 403
+    assert client.get("/api/patients", headers=headers).status_code == 200
+    assert client.get("/api/ward-list", headers=headers).status_code == 200
+    assert client.get("/api/escalations", headers=headers).status_code == 200
 
 
 def test_patient_self_registration_is_removed(client):

@@ -27,15 +27,15 @@ def create_nurse(**overrides):
     return staff.create_staff(**values)
 
 
-def test_admin_can_be_created_without_a_ward():
+def test_doctor_can_be_created_without_a_ward():
     result = staff.create_staff(
-        username="admin.two",
-        name="Second Admin",
+        username="doctor.two",
+        name="Second Doctor",
         password="ExamplePass123!",
-        role="Admin",
+        role="Doctor",
     )
 
-    assert result["role"] == "Admin"
+    assert result["role"] == "Doctor"
     assert result["ward"] is None
     assert "password" not in result
 
@@ -87,7 +87,7 @@ def test_demo_username_cannot_be_replaced():
     staff.create_ward("Ward A")
 
     with pytest.raises(staff.StaffConflictError):
-        create_nurse(username="admin")
+        create_nurse(username="doctor")
 
 
 def test_duplicate_ward_is_case_insensitive():

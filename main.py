@@ -1,9 +1,9 @@
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
@@ -17,8 +17,8 @@ import patients
 import security
 import staff
 from auth import (
-    ROLES, SESSION_TTL_SECONDS, bearer_scheme, burn_password_check, create_session, get_account,
-    get_current_user, require_role, revoke_session, verify_password,
+    CLINICAL_ROLES, DOCTOR, NURSE, ROLES, SESSION_TTL_SECONDS, bearer_scheme, burn_password_check, create_session,
+    get_account, get_current_user, require_role, revoke_session, verify_password,
 )
 from scoring import score_observation
 
@@ -87,6 +87,31 @@ class WardRequest(BaseModel):
     name: str = ""
 
 
+def _assigned_ward(user):
+    """Nurses with an assigned ward only see that ward. Doctors (and unassigned demo nurses) see every ward."""
+    ward = user.get("ward") if user["role"] == NURSE else None
+    return ward.strip() if isinstance(ward, str) and ward.strip() else None
+
+
+def _same_ward(a, b):
+    return (a or "").strip().casefold() == (b or "").strip().casefold()
+
+
+def _scoped_ward(user, requested):
+    assigned = _assigned_ward(user)
+    if assigned is None:
+        return requested
+    if requested and requested.strip() and not _same_ward(requested, assigned):
+        raise HTTPException(status_code=403, detail=f"You can only view {assigned}, your assigned ward")
+    return assigned
+
+
+def _check_ward_access(user, ward):
+    assigned = _assigned_ward(user)
+    if assigned is not None and not _same_ward(ward, assigned):
+        raise HTTPException(status_code=403, detail=f"This patient is not on {assigned}, your assigned ward")
+
+
 @app.get("/")
 def serve_ui():
     return FileResponse(INDEX_FILE)
@@ -144,7 +169,7 @@ def logout(
 def record_observation(
     data: ObservationRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_role("Nurse", "Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
     values = data.model_dump()
     errors = {}
@@ -158,6 +183,7 @@ def record_observation(
 
     if errors:
         return JSONResponse(status_code=422, content={"detail": "Invalid observation", "errors": errors})
+    _check_ward_access(user, (patients.get_patient(values["patient_id"]) or {}).get("ward"))
 
     observation = {
         "patient_id": patients.normalize_patient_id(values["patient_id"]),
@@ -188,8 +214,11 @@ def record_observation(
 @app.get("/api/patients/{patient_id}/observations")
 def patient_history(
     patient_id: str,
-    user: dict = Depends(require_role("Nurse", "Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
+    patient = patients.get_patient(patient_id)
+    if patient is not None:
+        _check_ward_access(user, patient["ward"])
     history = observations.get_observations_for_patient(patients.normalize_patient_id(patient_id))
     return [{"observation": obs, "score": score_observation(obs)} for obs in history]
 
@@ -197,13 +226,14 @@ def patient_history(
 @app.post("/api/patients", status_code=201)
 def create_patient(
     data: PatientRequest,
-    user: dict = Depends(require_role("Nurse", "Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
     values = data.model_dump()
     errors = patients.validate_patient(values)
 
     if errors:
         return JSONResponse(status_code=422, content={"detail": "Invalid patient", "errors": errors})
+    _check_ward_access(user, values["ward"])
 
     try:
         patient = patients.create_patient(values)
@@ -217,11 +247,12 @@ def create_patient(
 @app.get("/api/patients/{patient_id}")
 def get_patient(
     patient_id: str,
-    user: dict = Depends(require_role("Nurse", "Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
     patient = patients.get_patient(patient_id)
     if patient is None:
         raise HTTPException(status_code=404, detail="Patient not found")
+    _check_ward_access(user, patient["ward"])
     return patient
 
 
@@ -229,12 +260,17 @@ def get_patient(
 def update_patient(
     patient_id: str,
     data: PatientUpdateRequest,
-    user: dict = Depends(require_role("Nurse", "Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
     values = data.model_dump()
     errors = patients.validate_patient_update(values)
     if errors:
         return JSONResponse(status_code=422, content={"detail": "Invalid patient", "errors": errors})
+    current = patients.get_patient(patient_id)
+    if current is not None:
+        _check_ward_access(user, current["ward"])
+        if isinstance(values.get("ward"), str):
+            _check_ward_access(user, values["ward"])
 
     try:
         patient = patients.update_patient(patient_id, values)
@@ -251,25 +287,26 @@ def update_patient(
 @app.get("/api/patients")
 def list_patients(
     ward: Optional[str] = None,
-    user: dict = Depends(require_role("Nurse", "Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
-    return patients.list_patients(ward)
+    return patients.list_patients(_scoped_ward(user, ward))
 
 
 @app.get("/api/wards")
-def list_wards(user: dict = Depends(require_role("Nurse", "Clinician"))):
-    return patients.list_wards()
+def list_wards(user: dict = Depends(require_role(*CLINICAL_ROLES))):
+    assigned = _assigned_ward(user)
+    return [assigned] if assigned else patients.list_wards()
 
 
 @app.get("/api/ward-list")
 def ward_list(
     ward: Optional[str] = None,
-    user: dict = Depends(require_role("Nurse", "Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
     rows = []
     open_counts = escalations.count_open_by_patient()
 
-    for patient in patients.list_patients(ward):
+    for patient in patients.list_patients(_scoped_ward(user, ward)):
         latest = observations.get_latest_observation(patient["patient_id"])
         score = score_observation(latest) if latest else None
 
@@ -287,7 +324,7 @@ def ward_list(
 
 
 @app.get("/api/admin/staff")
-def list_admin_staff(user: dict = Depends(require_role("Admin"))):
+def list_admin_staff(user: dict = Depends(require_role(DOCTOR))):
     try:
         return staff.list_staff()
     except sqlite3.Error:
@@ -297,7 +334,7 @@ def list_admin_staff(user: dict = Depends(require_role("Admin"))):
 @app.post("/api/admin/staff", status_code=201)
 def create_admin_staff(
     data: StaffRequest,
-    user: dict = Depends(require_role("Admin")),
+    user: dict = Depends(require_role(DOCTOR)),
 ):
     try:
         created = staff.create_staff(
@@ -325,7 +362,7 @@ def create_admin_staff(
 
 
 @app.get("/api/admin/wards")
-def list_admin_wards(user: dict = Depends(require_role("Admin"))):
+def list_admin_wards(user: dict = Depends(require_role(DOCTOR))):
     try:
         return staff.list_wards()
     except sqlite3.Error:
@@ -335,7 +372,7 @@ def list_admin_wards(user: dict = Depends(require_role("Admin"))):
 @app.post("/api/admin/wards", status_code=201)
 def create_admin_ward(
     data: WardRequest,
-    user: dict = Depends(require_role("Admin")),
+    user: dict = Depends(require_role(DOCTOR)),
 ):
     try:
         ward = staff.create_ward(data.name)
@@ -359,12 +396,35 @@ def create_admin_ward(
 def list_escalations(
     status: Optional[str] = escalations.OPEN,
     ward: Optional[str] = None,
-    user: dict = Depends(require_role("Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
+    return _escalation_rows(status, _scoped_ward(user, ward))
+
+
+def _escalation_rows(status, ward):
     if status and status not in escalations.STATUSES:
         allowed = ", ".join(escalations.STATUSES)
         raise HTTPException(status_code=422, detail=f"Status must be one of: {allowed} (or empty for all)")
     return [_with_patient(e) for e in escalations.list_escalations(status or None, ward)]
+
+
+@app.get("/api/escalations/export")
+def export_escalations(
+    status: Optional[str] = None,
+    ward: Optional[str] = None,
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
+):
+    """US-13: download the escalation summary as a CSV file."""
+    ward = _scoped_ward(user, ward)
+    rows = _escalation_rows(status, ward)
+    audit.record("escalations_exported", username=user["username"], rows=len(rows),
+                 status=status or "All", ward=ward or "All")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    return Response(
+        content=escalations.to_csv(rows),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="caresight-escalations-{stamp}.csv"'},
+    )
 
 
 def _with_patient(escalation):
@@ -380,23 +440,28 @@ def _with_patient(escalation):
 @app.get("/api/escalations/{escalation_id}")
 def get_escalation(
     escalation_id: str,
-    user: dict = Depends(require_role("Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
     escalation = escalations.get_escalation(escalation_id)
     if escalation is None:
         raise HTTPException(status_code=404, detail="Escalation not found")
-    return _with_patient(escalation)
+    escalation = _with_patient(escalation)
+    _check_ward_access(user, escalation["ward"])
+    return escalation
 
 
 @app.post("/api/escalations/{escalation_id}/acknowledge")
 def acknowledge_escalation(
     escalation_id: str,
     data: AcknowledgeRequest,
-    user: dict = Depends(require_role("Clinician")),
+    user: dict = Depends(require_role(*CLINICAL_ROLES)),
 ):
     error = escalations.validate_response_note(data.response_note)
     if error:
         return JSONResponse(status_code=422, content={"detail": error, "errors": {"response_note": error}})
+    existing = escalations.get_escalation(escalation_id)
+    if existing is not None:
+        _check_ward_access(user, _with_patient(existing)["ward"])
 
     try:
         escalation = escalations.acknowledge_escalation(escalation_id, user["username"], data.response_note)
@@ -410,13 +475,52 @@ def acknowledge_escalation(
     return _with_patient(escalation)
 
 
+def _day_start(day: Optional[date], days_after: int = 0):
+    return (datetime.combine(day, datetime.min.time()) + timedelta(days=days_after)).isoformat() if day else None
+
+
 @app.get("/api/admin/audit")
 def list_audit_log(
     action: Optional[str] = None,
     username: Optional[str] = None,
-    limit: int = 200,
-    user: dict = Depends(require_role("Admin")),
+    since: Optional[date] = None,
+    until: Optional[date] = None,
+    failed_only: bool = False,
+    limit: int = Query(audit.PAGE_SIZE, ge=1, le=audit.MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(require_role(DOCTOR)),
 ):
+    """One page of the audit log, newest first. `total` tells the page how many pages there are."""
     if action and action not in audit.ACTIONS:
         raise HTTPException(status_code=422, detail="Unknown audit action")
-    return audit.list_entries(limit=limit, action=action, username=username)
+    if since and until and until < since:
+        raise HTTPException(status_code=422, detail="The end date must be on or after the start date")
+    audit.purge_older_than(audit.RETENTION_DAYS)
+    return audit.list_entries(
+        limit=limit, offset=offset, action=action, username=username,
+        since=_day_start(since), until=_day_start(until, 1), failed_only=failed_only,
+    )
+
+
+@app.get("/api/admin/audit/failed-sign-ins")
+def failed_sign_in_summary(
+    hours: int = Query(24, ge=1, le=24 * audit.RETENTION_DAYS),
+    user: dict = Depends(require_role(DOCTOR)),
+):
+    """Failed sign-ins grouped by username, so 100 attempts on one account is one row, not 100."""
+    summary = audit.failed_sign_in_summary(hours=hours)
+    for account in summary["accounts"]:
+        name = account["username"] or ""
+        account["locked_for_seconds"] = security.login_throttle.locked_for(name)
+        account["known_account"] = bool(name) and get_account(name) is not None
+    return summary
+
+
+@app.post("/api/admin/accounts/{username}/unlock")
+def unlock_account(username: str, user: dict = Depends(require_role(DOCTOR))):
+    key = auth_module.normalize_account_username(username)
+    if not key or len(key) > 100:
+        raise HTTPException(status_code=404, detail="Unknown account")
+    was_locked = security.login_throttle.unlock(key)
+    audit.record("account_unlocked", username=user["username"], target=key, was_locked=was_locked)
+    return {"username": key, "was_locked": was_locked}

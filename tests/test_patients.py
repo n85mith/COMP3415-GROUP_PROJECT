@@ -1,6 +1,7 @@
 import json
 import pytest
 import observations
+import auth
 import patients
 
 
@@ -42,7 +43,7 @@ def test_legacy_patients_json_is_imported(tmp_path, patient_data):
     assert patients.get_patient("P-001") == patient_data
 
 
-@pytest.mark.parametrize("username", ["nurse", "clinician"])
+@pytest.mark.parametrize("username", ["nurse", "doctor"])
 def test_staff_can_create_and_list_patients(client, patient_data, username):
     headers = login(client, username)
 
@@ -96,25 +97,26 @@ def test_list_can_be_filtered_by_ward(staff_client, patient_data):
     assert staff_client.get("/api/wards").json() == ["Ward A", "Ward B"]
 
 
-@pytest.mark.parametrize("credential", ["missing", "invalid", "admin"])
-def test_denied_patient_create_saves_nothing(client, patient_data, credential):
+@pytest.mark.parametrize("credential", ["missing", "invalid", "other_ward"])
+def test_denied_patient_create_saves_nothing(client, patient_data, monkeypatch, credential):
     if credential == "missing":
         headers = {}
     elif credential == "invalid":
         headers = {"Authorization": "Bearer forget-token"}
     else:
-        headers = login(client, "admin")
+        headers = login(client, "nurse")
+        monkeypatch.setitem(auth.USERS["nurse"], "ward", "Ward B")
 
     res = client.post("/api/patients", json=patient_data, headers=headers)
 
-    assert res.status_code == (403 if credential == "admin" else 401)
+    assert res.status_code == (403 if credential == "other_ward" else 401)
     assert patients.load_patients() == []
 
 
 @pytest.mark.parametrize("url", ["/api/patients", "/api/wards", "/api/ward-list"])
 def test_patients_lists_need_a_staff_session(client, url):
     assert client.get(url).status_code == 401
-    assert client.get(url, headers=login(client, "admin")).status_code == 403
+    assert client.get(url, headers=login(client, "doctor")).status_code == 200
 
 
 def test_observation_for_unknown_patient_is_rejected(staff_client, normal_values):
@@ -193,9 +195,12 @@ def test_patch_unknown_patient_is_404(staff_client):
     assert staff_client.patch("/api/patients/P-404", json={"name": "Nobody"}).status_code == 404
 
 
-@pytest.mark.parametrize("credential, expected", [("missing", 401), ("admin", 403)])
-def test_patient_detail_and_update_need_a_staff_session(client, existing_patient, patient_data, credential, expected):
-    headers = login(client, "admin") if credential == "admin" else {}
+@pytest.mark.parametrize("credential, expected", [("missing", 401), ("other_ward", 403)])
+def test_patient_detail_and_update_need_a_staff_session(
+        client, existing_patient, patient_data, monkeypatch, credential, expected):
+    headers = login(client, "nurse") if credential == "other_ward" else {}
+    if credential == "other_ward":
+        monkeypatch.setitem(auth.USERS["nurse"], "ward", "Ward B")
 
     assert client.get("/api/patients/P-001", headers=headers).status_code == expected
     assert client.patch("/api/patients/P-001", json={"name": "X"}, headers=headers).status_code == expected

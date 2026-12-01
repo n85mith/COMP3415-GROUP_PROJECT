@@ -10,7 +10,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 import db
 
-ROLES = frozenset({"Nurse", "Clinician", "Admin"})
+NURSE = "Nurse"
+DOCTOR = "Doctor"
+# Nurse: patients, observations and the escalation inbox (P5 merged the old Nurse and Clinician roles).
+# Doctor: everything a nurse can do, plus staff, wards and the audit log (replaces the old Admin role).
+ROLES = frozenset({NURSE, DOCTOR})
+CLINICAL_ROLES = (NURSE, DOCTOR)
 SESSION_TTL_SECONDS = 8 * 60 * 60
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -35,9 +40,8 @@ def burn_password_check(password: str) -> None:
 
 
 USERS = {
-    "clinician": {"password": hash_password("password123"), "role": "Clinician", "name": "Dr. Aris Thorne"},
-    "admin": {"password": hash_password("password123"), "role": "Admin", "name": "Demo Administrator"},
-    "nurse": {"password": hash_password("password123"), "role": "Nurse", "name": "Nurse Jordan Lee"},
+    "doctor": {"password": hash_password("password123"), "role": DOCTOR, "name": "Dr. Aris Thorne"},
+    "nurse": {"password": hash_password("password123"), "role": NURSE, "name": "Nurse Jordan Lee"},
 }
 
 

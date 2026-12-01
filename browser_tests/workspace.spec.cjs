@@ -29,20 +29,19 @@ test('sign-in errors and role navigation', async ({ page }) => {
   await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
 
   await signIn(page);
-  await expect(nav.getByRole('button')).toHaveText(['Ward List', 'Record Observation']);
+  await expect(page.locator('#user-role')).toHaveText('Nurse');
+  await expect(nav.getByRole('button')).toHaveText(['Ward List', 'Record Observation', 'Escalations']);
   await expect(nav.getByRole('button', { name: 'Ward List' })).toHaveAttribute('aria-current', 'page');
-  await page.getByRole('button', { name: 'Sign Out' }).click();
-  await expect(page.getByLabel('Username', { exact: true })).toBeFocused();
-
-  await signIn(page, 'clinician');
-  await expect(page.locator('#user-role')).toHaveText('Charge nurse');
   await nav.getByRole('button', { name: 'Escalations' }).click();
   await expect(page.getByRole('heading', { name: 'Open Escalations' })).toBeFocused();
   await expect(page.getByText('No open escalations.')).toBeVisible();
   await page.getByRole('button', { name: 'Sign Out' }).click();
+  await expect(page.getByLabel('Username', { exact: true })).toBeFocused();
 
-  await signIn(page, 'admin');
-  await expect(nav.getByRole('button')).toHaveText(['Administration']);
+  await signIn(page, 'doctor');
+  await expect(page.locator('#user-role')).toHaveText('Doctor');
+  await expect(nav.getByRole('button')).toHaveText(['Ward List', 'Record Observation', 'Escalations', 'Administration']);
+  await nav.getByRole('button', { name: 'Administration' }).click();
   await expect(page.getByRole('heading', { name: 'Administration' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Ward List' })).toBeHidden();
 });

@@ -75,6 +75,20 @@ class LoginThrottle:
                 return True
         return False
 
+    def locked_for(self, username):
+        """Seconds until this username can sign in again, or 0 if it is not locked."""
+        now = time.time()
+        with self._lock:
+            locked_until = self._locked_until.get(username)
+            return max(0, math.ceil(locked_until - now)) if locked_until and locked_until > now else 0
+
+    def unlock(self, username):
+        """Clear a username lockout early (used by a doctor after checking the account). Returns True if locked."""
+        with self._lock:
+            was_locked = self._locked_until.pop(username, None) is not None
+            self._failures.pop(username, None)
+            return was_locked
+
     def record_success(self, username):
         with self._lock:
             self._failures.pop(username, None)

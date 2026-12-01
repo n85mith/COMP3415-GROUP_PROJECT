@@ -187,7 +187,7 @@ def test_only_new_qualifying_observations_schedule_one_delivery(
     ).status_code == 200
     clinician = client.post(
         "/api/login",
-        json={"username": "clinician", "password": "password123"},
+        json={"username": "doctor", "password": "password123"},
     ).json()["access_token"]
     assert client.get(
         "/api/escalations",

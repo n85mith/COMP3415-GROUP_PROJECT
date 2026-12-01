@@ -5,7 +5,7 @@ import pytest
 import staff
 
 
-def login(client, username="admin", password="password123"):
+def login(client, username="doctor", password="password123"):
     response = client.post(
         "/api/login",
         json={"username": username, "password": password},
@@ -34,7 +34,7 @@ def test_admin_routes_require_authentication(client, method, path):
     assert response.status_code == 401
 
 
-@pytest.mark.parametrize("username", ["nurse", "clinician"])
+@pytest.mark.parametrize("username", ["nurse"])
 @pytest.mark.parametrize(
     ("method", "path"),
     [
@@ -122,7 +122,9 @@ def test_admin_creates_staff_staff_can_login_and_logout(client):
     [
         ("Patient", "Ward A"),
         ("Nurse", None),
-        ("Clinician", "Unknown Ward"),
+        ("Nurse", "Unknown Ward"),
+        ("Clinician", "Ward A"),
+        ("Admin", None),
     ],
 )
 def test_invalid_staff_fields_return_422(client, role, ward):
@@ -141,7 +143,7 @@ def test_invalid_staff_fields_return_422(client, role, ward):
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("username", ["ADMIN", "Nurse.Two"])
+@pytest.mark.parametrize("username", ["DOCTOR", "Nurse.Two"])
 def test_duplicate_usernames_include_case_variations(client, username):
     headers = {"Authorization": login(client)["Authorization"]}
     if username == "Nurse.Two":
@@ -157,7 +159,7 @@ def test_duplicate_usernames_include_case_variations(client, username):
                 "username": "nurse.two",
                 "name": "First Staff",
                 "password": "ExamplePass123!",
-                "role": "Admin",
+                "role": "Doctor",
             },
         )
     response = client.post(
@@ -167,29 +169,30 @@ def test_duplicate_usernames_include_case_variations(client, username):
             "username": username,
             "name": "Duplicate",
             "password": "ExamplePass123!",
-            "role": "Admin",
+            "role": "Doctor",
         },
     )
     assert response.status_code == 409
 
 
-def test_admin_created_admin_cannot_use_clinical_routes(client):
+def test_doctor_created_doctor_can_use_clinical_and_admin_routes(client):
     headers = {"Authorization": login(client)["Authorization"]}
     response = client.post(
         "/api/admin/staff",
         headers=headers,
         json={
-            "username": "admin.two",
-            "name": "Second Admin",
+            "username": "doctor.two",
+            "name": "Second Doctor",
             "password": "ExamplePass123!",
-            "role": "Admin",
+            "role": "Doctor",
         },
     )
     assert response.status_code == 201
-    admin = login(client, "admin.two", "ExamplePass123!")
-    admin_headers = {"Authorization": admin["Authorization"]}
-    assert client.get("/api/patients", headers=admin_headers).status_code == 403
-    assert client.get("/api/admin/staff", headers=admin_headers).status_code == 200
+    doctor = login(client, "doctor.two", "ExamplePass123!")
+    doctor_headers = {"Authorization": doctor["Authorization"]}
+    assert client.get("/api/patients", headers=doctor_headers).status_code == 200
+    assert client.get("/api/escalations", headers=doctor_headers).status_code == 200
+    assert client.get("/api/admin/staff", headers=doctor_headers).status_code == 200
 
 
 def test_unavailable_staff_storage_returns_503(client, monkeypatch):
@@ -205,5 +208,5 @@ def test_unavailable_staff_storage_returns_503(client, monkeypatch):
     assert client.get("/api/admin/wards", headers=headers).status_code == 503
     assert client.post("/api/admin/wards", json={"name": "Ward Z"}, headers=headers).status_code == 503
     assert client.post("/api/admin/staff", headers=headers, json={
-        "username": "sam.lee", "name": "Sam", "password": "violet otter canoe", "role": "Admin",
+        "username": "sam.lee", "name": "Sam", "password": "violet otter canoe", "role": "Doctor",
     }).status_code == 503

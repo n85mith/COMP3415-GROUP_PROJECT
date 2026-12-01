@@ -95,7 +95,7 @@ def create_staff(username, name, password, role, ward=None):
 
     if not isinstance(role, str) or role not in ROLES:
         raise StaffValidationError(
-            "Role must be Nurse, Clinician or Admin."
+            "Role must be Nurse or Doctor."
         )
 
     problems = security.password_problems(password, username)
@@ -105,9 +105,9 @@ def create_staff(username, name, password, role, ward=None):
     if ward is not None:
         ward = _text(ward, "Ward", 80)
 
-    if role in {"Nurse", "Clinician"} and ward is None:
+    if role == auth.NURSE and ward is None:
         raise StaffValidationError(
-            "Nurses and clinicians must be assigned to a ward."
+            "Nurses must be assigned to a ward."
         )
 
     with db.transaction(write=True) as conn:

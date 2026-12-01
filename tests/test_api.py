@@ -27,7 +27,7 @@ def test_self_registration_is_removed(client):
     response = client.post("/api/register", json={"username": "pat1", "password": "secret1", "full_name": "Pat One"})
     assert response.status_code == 404
     assert main.USERS == before
-    assert {user["role"] for user in main.USERS.values()} == {"Nurse", "Clinician", "Admin"}
+    assert {user["role"] for user in main.USERS.values()} == {"Nurse", "Doctor"}
 
 
 def test_valid_observation_is_saved_and_scored(staff_client, valid_request):
