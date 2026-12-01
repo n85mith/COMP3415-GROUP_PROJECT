@@ -70,21 +70,36 @@ CREATE TABLE IF NOT EXISTS audit_log (
     details TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log (at);
+CREATE INDEX IF NOT EXISTS audit_log_action ON audit_log (action, at);
 
 CREATE TABLE IF NOT EXISTS wards (
     name TEXT PRIMARY KEY COLLATE NOCASE
 );
 
+"""
+
+STAFF_TABLE = """
 CREATE TABLE IF NOT EXISTS staff (
     username TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     password TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('Nurse', 'Clinician', 'Admin')),
-    ward TEXT REFERENCES wards (name)
-);
+    role TEXT NOT NULL CHECK (role IN ('Nurse', 'Doctor')),
+    ward TEXT REFERENCES wards (name),
+    reset_requested INTEGER NOT NULL DEFAULT 0
+)
 """
 
+SCHEMA += STAFF_TABLE + ";"
+
 LEGACY_FILES = ("patients.json", "observations.json", "escalations.json")
+
+# P5 merged the Nurse and Clinician roles into Nurse, and renamed Admin to Doctor.
+LEGACY_ROLES = {"Clinician": "Nurse", "Charge Nurse": "Nurse", "Admin": "Doctor"}
+
+
+def current_role(role):
+    return LEGACY_ROLES.get(role, role)
+
 
 _initialised = set()
 _init_lock = Lock()
@@ -105,11 +120,37 @@ def _ensure_schema():
         conn = _connect()
         try:
             conn.executescript(SCHEMA)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(staff)")}
+            if "reset_requested" not in cols:
+                conn.execute("ALTER TABLE staff ADD COLUMN reset_requested INTEGER NOT NULL DEFAULT 0")
+            _migrate_staff_roles(conn)
             if is_new:
                 _import_legacy_json(conn)
         finally:
             conn.close()
         _initialised.add(DB_FILE)
+
+
+def _migrate_staff_roles(conn):
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'staff'").fetchone()
+    if row is None or "'Clinician'" not in row["sql"]:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("ALTER TABLE staff RENAME TO staff_before_p5")
+        conn.execute(STAFF_TABLE)
+        conn.execute(
+            "INSERT INTO staff (username, name, password, role, ward, reset_requested)"
+            " SELECT username, name, password,"
+            " CASE role WHEN 'Admin' THEN 'Doctor' WHEN 'Clinician' THEN 'Nurse' ELSE role END, ward,"
+            " reset_requested"
+            " FROM staff_before_p5"
+        )
+        conn.execute("DROP TABLE staff_before_p5")
+    except sqlite3.Error:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
 
 
 @contextmanager
@@ -197,7 +238,7 @@ def _import_legacy_json(conn):
         for username, user in staff_data["staff"].items():
             conn.execute(
                 "INSERT OR IGNORE INTO staff (username, name, password, role, ward) VALUES (?, ?, ?, ?, ?)",
-                (username.lower(), user["name"], user["password"], user["role"], user.get("ward")),
+                (username.lower(), user["name"], user["password"], current_role(user["role"]), user.get("ward")),
             )
     except (KeyError, TypeError, ValueError, AttributeError, sqlite3.Error) as err:
         conn.execute("ROLLBACK")

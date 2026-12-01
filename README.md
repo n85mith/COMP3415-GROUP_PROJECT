@@ -3,7 +3,9 @@
 ## Project Overview
 **CareSight** is a ward-based web application for a clinical simulation. Nurses and clinicians record seven observations, and CareSight calculates the **NEWS2** (National Early Warning Score 2, SpO2 Scale 1) sub-scores, total, risk level, recommended response and next observation time. Staff can see the breakdown behind each score. Use synthetic patient data only. CareSight is an educational simulation and is not for clinical use.
 
-The full requirements, user stories and plan are in the P1 report. See the [P4 architecture](docs/ARCHITECTURE.md), [testing notes](docs/TESTING.md) and [backlog](docs/BACKLOG.md) for the current implementation, and the [P2 iteration review](docs/ITERATION_REVIEW.md) for earlier context.
+The full requirements, user stories and plan are in the P1 report. See the [architecture](docs/ARCHITECTURE.md), [testing notes](docs/TESTING.md) and [final backlog](docs/BACKLOG.md) for the implementation, and the [P2 iteration review](docs/ITERATION_REVIEW.md) for earlier context. **New users should start with the [User Guide](docs/USER_GUIDE.md).**
+
+Online demo: https://caresight-0bvp.onrender.com (free hosting: the first visit after a quiet period takes about a minute to wake up).
 
 ---
 
@@ -20,24 +22,26 @@ Repository: https://github.com/n85mith/COMP3415-GROUP_PROJECT
 
 ---
 
-## What works in this iteration (P4)
+## What the final system does (P5)
 
 | User story | Feature | Where |
 | :--- | :--- | :--- |
-| US-01 | Login with expiring bearer tokens, server-side Nurse / Clinician / Admin role checks, account lockout and sign-in rate limiting. Sessions survive server restarts when the database is preserved | `auth.py`, `security.py`, `main.py`, `index.html` |
+| US-01 | Login with expiring bearer tokens, server-side Nurse / Doctor role checks, account lockout and sign-in rate limiting. Sessions survive server restarts when the database is preserved. A user who forgot their password can ask for a reset, and a Doctor sets a new one | `auth.py`, `security.py`, `staff.py`, `main.py`, `index.html` |
 | US-02 | Create, view, list and edit patients (ID, name, ward, bed); duplicate IDs and occupied beds get rejected; a ward list shows each patient's latest score, risk level and open escalation count, filterable by ward | `patients.py`, `main.py`, `index.html` |
 | US-03 | Record the seven observations with validation, timestamp and recorder; invalid or incomplete sets are rejected and nothing is saved | `observations.py`, `main.py` |
 | US-04 | One NEWS2 scorer per parameter behind a common interface, with thresholds in one file | `scoring/scorers.py`, `scoring/bands.py` |
 | US-05 | Total score, risk level (Low / Low-medium / Medium / High), observation frequency and next-due time | `scoring/risk.py`, `scoring/news2.py` |
 | US-06 | Score breakdown with raw values, sub-scores and total; parameters scoring 3 are highlighted | `index.html`, `scoring/news2.py` |
-| US-07 | A total of 5 or more, or a sub-score of 3, creates an open escalation tagged with the patient's ward and a response team based on risk. The clinician inbox sorts by risk, then oldest first, and filters by status. The API also filters by ward. Optional email goes to configured recipients on a best-effort basis | `escalations.py`, `notifications.py`, `main.py`, `index.html` |
-| US-08 | Clinicians acknowledge an open escalation with a required response note from the inbox; the record keeps who acknowledged it and when; an escalation can only be acknowledged once | `escalations.py`, `main.py`, `index.html` |
+| US-07 | A total of 5 or more, or a sub-score of 3, creates an open escalation tagged with the patient's ward and a response team based on risk (High: critical care outreach, Medium: ward doctor or acute care team, Low-medium: ward doctor). The inbox sorts by risk, then oldest first, and filters by status; the API also filters by ward. Optional email goes to configured recipients on a best-effort basis | `escalations.py`, `notifications.py`, `main.py`, `index.html` |
+| US-07 (UI) | Escalation inbox coloured by risk level, filterable by status | `index.html` |
+| US-08 | Nurses and doctors acknowledge an open escalation with a required response note from the inbox; the record keeps who acknowledged it and when; an escalation can only be acknowledged once | `escalations.py`, `main.py`, `index.html` |
 | US-09 | Ward list shows when each patient's next observation is due and flags overdue patients | `index.html` |
 | US-10 | Per-patient NEWS2 score trend chart, with a text alternative for screen readers | `index.html` |
-| US-11 | Audit log of sign-ins, patient, observation, escalation, staff and ward actions; Admin only | `audit.py`, `main.py`, `index.html` |
-| US-12 | Admin-managed wards and staff accounts with server-side role enforcement | `staff.py`, `auth.py`, `main.py`, `index.html` |
+| US-11 | Audit log of sign-ins, patient, observation, escalation, staff and ward actions; Doctor only. Failed sign-ins are grouped one row per username (so 100 attempts is one row), the full log is paged 25 at a time with filters, a locked account can be unlocked, and entries older than 90 days are removed | `audit.py`, `main.py`, `index.html` |
+| US-12 | Doctor-managed wards and staff accounts with server-side role enforcement; a nurse assigned to a ward only sees and changes that ward's patients and escalations | `staff.py`, `auth.py`, `main.py`, `index.html` |
+| US-13 | Download the escalation summary (current status filter) as a CSV file; spreadsheet formulas in the data are neutralised and every export is audited | `escalations.py`, `main.py`, `index.html` |
 
-Not yet built: export (US-13). See [`docs/BACKLOG.md`](docs/BACKLOG.md).
+All 13 planned user stories are done. See [`docs/BACKLOG.md`](docs/BACKLOG.md).
 
 ---
 
@@ -67,12 +71,16 @@ Open [the local app](http://127.0.0.1:8000/) and sign in with a demo account. If
 | Role | Username | Password |
 | :--- | :--- | :--- |
 | Nurse | `nurse` | `password123` |
-| Charge nurse (Clinician in the API) | `clinician` | `password123` |
-| Admin | `admin` | `password123` |
+| Doctor | `doctor` | `password123` |
 
-Nurses and clinicians can create and edit patients and record and read observations. In **Ward List**, choose **Add patient** to create a synthetic record. Use the row's **Edit** action to update it, or **Observe** to enter the seven observations and choose **Save & Score**. Observations require an existing patient. A qualifying observation shows an alert and adds an entry under **Open Escalations** for the Charge nurse.
+These are **demo-only** accounts for synthetic data. There are two roles:
 
-The Admin role has access to administration. Staff accounts are created by Admins. Open [the interactive API docs](http://127.0.0.1:8000/docs) on the port used by your local server.
+- **Nurse** (ward staff): ward list, patients, observations, the escalation inbox, acknowledging escalations and the CSV export. A nurse account created by a doctor is assigned to a ward and only sees that ward. The demo `nurse` has no ward, so it sees every ward.
+- **Doctor**: everything a nurse can do on every ward, plus **Administration** (staff accounts, password resets, wards, failed sign-ins and the audit log).
+
+In P5 the old Clinician role was merged into Nurse and Admin was renamed Doctor. Existing databases are converted automatically on start-up. Patient self-registration has been removed.
+
+In **Ward List**, choose **Add patient** to create a synthetic record. Use the row's **Edit** action to update it, or **Observe** to enter the seven observations and choose **Save & Score**. Observations require an existing patient. A qualifying observation (for example consciousness `V`) shows an alert and adds an entry under **Escalations**. Open [the interactive API docs](http://127.0.0.1:8000/docs) on the port used by your local server.
 
 **Command-line entry** (no web server needed): `python observations.py`
 
@@ -80,11 +88,13 @@ Patient records, observations, escalations, staff records, wards, sessions and a
 
 ### US-12 staff and ward administration
 
-An Admin can open **Administration** to create wards and staff accounts and read the audit log. New staff passwords must contain 12–128 characters. The app rejects passwords that contain the username, appear on its common-password list or repeat a single character. Create a ward in **Administration** before assigning it to a Nurse or Clinician account. Admin accounts can omit the ward.
+A Doctor can open **Administration** to create wards and staff accounts, reset staff passwords, review failed sign-ins and read the audit log. New staff passwords must contain 12-128 characters. The app rejects passwords that contain the username, appear on its common-password list or repeat a single character. Create a ward in **Administration** before assigning it to a Nurse account. Doctor accounts can omit the ward.
+
+**Forgotten passwords:** on the sign-in page, **Forgot password** sends a reset request. The answer is the same whether or not the username exists, so it cannot be used to discover accounts. The request is flagged in the doctor's staff list; the doctor chooses **Reset password**, sets a temporary password and gives it to the member of staff in person. Resetting a password signs that account out everywhere and clears any sign-in lockout. Reset requests have their own limit (5 per username and 20 per address in 15 minutes), separate from sign-in attempts.
 
 Demo accounts remain available with the usernames and password listed above. Staff accounts are stored (with hashed passwords) in `caresight.db`, which is git-ignored. Do not add real account credentials or the database to Git.
 
-Ward assignment is account metadata; it does not restrict clinical patient or observation access.
+A nurse's ward assignment is enforced on the server: the ward list, patients, observations, escalations and export only include that ward, and requests for another ward return `403`.
 
 ### US-07 escalation email notifications
 
@@ -101,13 +111,13 @@ uvicorn main:app --reload
 
 Restart the server after changing the environment. `.env` is git-ignored; `.env.example` contains blank placeholders only.
 
-To manually test, sign in with a clinical account, create a synthetic patient, then save an observation that qualifies for an escalation (for example, consciousness `C` triggers a single-parameter escalation). Confirm that the escalation appears in the Clinician view and that the configured test recipient receives a message with the subject `[CareSight DEMO] Escalation alert`; check spam if it is not in the inbox. This project does not send a test message at startup or through an unauthenticated endpoint.
+To manually test, sign in with a clinical account, create a synthetic patient, then save an observation that qualifies for an escalation (for example, consciousness `C` triggers a single-parameter escalation). Confirm that the escalation appears in the Escalations view and that the configured test recipient receives a message with the subject `[CareSight DEMO] Escalation alert`; check spam if it is not in the inbox. This project does not send a test message at startup or through an unauthenticated endpoint.
 
 Delivery uses verified STARTTLS and is best-effort via an in-process background task. Invalid configuration or SMTP/network failures are logged in sanitized form and do not undo a saved observation or escalation. There are no automatic retries or durable queue, and process exit can lose a pending task; repeated qualifying observations create separate escalations and may each generate a notification. Notifications are for an educational simulation only, not a real clinical alert system.
 
 ## Online demo (Render)
 
-In Render, choose **New → Blueprint**, connect this repository and apply [`render.yaml`](render.yaml). The Blueprint configures a free web service and triggers a deploy when `main` changes. After the service goes idle, the first request can take about a minute. SQLite data, including demo records and sessions, is lost when the service spins down, restarts or redeploys. Use synthetic data only. The built-in demo accounts, including Admin, use publicly documented credentials. [Render free web service limits](https://render.com/docs/free#free-web-services)
+In Render, choose **New → Blueprint**, connect this repository and apply [`render.yaml`](render.yaml). The Blueprint configures a free web service and triggers a deploy when `main` changes. After the service goes idle, the first request can take about a minute. SQLite data, including demo records and sessions, is lost when the service spins down, restarts or redeploys. Use synthetic data only. The built-in demo accounts, including Doctor, use publicly documented credentials. [Render free web service limits](https://render.com/docs/free#free-web-services)
 
 Keep Gmail notifications disabled on Render Free. CareSight uses SMTP port `587`, which the free plan blocks. The escalation inbox still works. Follow the local email setup above to demo delivery. [Render outbound port limits](https://render.com/docs/free#other-limitations)
 
@@ -140,9 +150,25 @@ The patient edit form sends `PATCH /api/patients/{patient_id}` with one or more 
 
 | Method and path | Role | Purpose |
 | :--- | :--- | :--- |
-| `GET /api/escalations` | Clinician | Filter by optional `ward` and `status`. Status defaults to `Open`, accepts `Acknowledged` and can be empty to list all statuses |
-| `GET /api/escalations/{id}` | Clinician | One escalation with patient name, ward and bed |
-| `POST /api/escalations/{id}/acknowledge` | Clinician | Body `{"response_note": "..."}`. Returns the updated escalation; `409` if already acknowledged, `422` if the note is missing or over 1000 characters |
+| `GET /api/escalations?status=Open&ward=` | Nurse, Doctor | List escalations. `status` defaults to `Open`, accepts `Acknowledged` and can be empty to list all statuses |
+| `GET /api/escalations/export?status=&ward=` | Nurse, Doctor | US-13: the same list as a CSV download |
+| `GET /api/escalations/{id}` | Nurse, Doctor | One escalation with patient name, ward and bed |
+| `POST /api/escalations/{id}/acknowledge` | Nurse, Doctor | Body `{"response_note": "..."}`. Returns the updated escalation; `409` if already acknowledged, `422` if the note is missing or over 1000 characters |
+
+### Password reset API
+
+| Method and path | Role | Purpose |
+| :--- | :--- | :--- |
+| `POST /api/forgot-password` | Anyone | Body `{"username": "..."}`. Flags a reset request; always returns the same message. `429` when the reset request limit is reached |
+| `POST /api/admin/staff/{username}/reset-password` | Doctor | Body `{"password": "..."}`. Sets a new password, clears the request and lockout, and ends that account's sessions |
+
+### Audit API (Doctor only)
+
+| Method and path | Purpose |
+| :--- | :--- |
+| `GET /api/admin/audit?limit=25&offset=0&action=&username=&since=&until=&failed_only=` | One page of the audit log, newest first, with `total` for paging. `since` and `until` are dates (`YYYY-MM-DD`). |
+| `GET /api/admin/audit/failed-sign-ins?hours=24` | Failed sign-ins grouped by username: attempts, first and last attempt, number of addresses, lockouts and whether the account is locked now |
+| `POST /api/admin/accounts/{username}/unlock` | Clears a sign-in lockout early; recorded in the audit log |
 
 ## Project layout
 
@@ -165,7 +191,7 @@ scoring/
   news2.py          Aggregates sub-scores into the full result
 tests/              pytest suites
 browser_tests/      Playwright suites and isolated test server
-docs/               Architecture, testing plan, backlog, iteration review
+docs/               User guide, architecture, testing plan, final backlog, iteration review
 ```
 
 ---
@@ -190,6 +216,8 @@ Login returns an eight-hour bearer token. The browser holds it in page memory, s
 | Cross-site scripting (XSS) | The UI escapes dynamic text or inserts it as text. A Content Security Policy allows the page's scripts by SHA-256 hash and blocks inline event handlers. |
 | Cross-site request forgery (CSRF) | Protected requests require an explicit bearer token in the `Authorization` header. The browser does not attach it as a cookie, and the API does not enable cross-origin access through CORS. |
 | Clickjacking, MIME sniffing, leaks | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on the API. |
-| Accountability | Audit log of sign-ins (including failures and lockouts) and every change to patients, observations, escalations, staff and wards. |
+| Accountability | Audit log of sign-ins (including failures and lockouts), password reset requests and resets, exports, unlocks and every change to patients, observations, escalations, staff and wards. Failed sign-ins are summarised per username so a flood of attempts stays readable; entries are kept for 90 days. |
+| Over-sharing between wards | Nurses assigned to a ward can only read and change that ward's data (checked on the server). |
+| Spreadsheet formula injection | CSV export prefixes cells starting with `=`, `+`, `-`, `@`, tab or carriage return with `'`. |
 
 The sign-in limits are kept in memory, so they reset when the server restarts and apply per server process.

@@ -1,4 +1,4 @@
-# Testing Plan and Tests (updated for P4)
+# Testing Plan and Tests (final, P5)
 
 ## Approach
 
@@ -10,12 +10,13 @@
 | Integration | Login, recording an observation through the HTTP API, validation failures, scored history | FastAPI `TestClient` against the real app | `tests/test_api.py` |
 | Integration | Sessions and role checks: missing, invalid, expired and revoked tokens, wrong roles, storage unchanged on refusal | FastAPI `TestClient` | `tests/test_auth.py`, `tests/test_access.py` |
 | Unit + integration | Patient records: required fields and length limits, duplicate IDs, occupied beds, ward filter, single-patient view, partial and full updates, bed conflicts on update, observations only for existing patients | `pytest`, `TestClient` | `tests/test_patients.py` |
-| Unit + integration | Escalations: created only at the thresholds, one per qualifying observation, ordered by risk then oldest first, Clinician-only listing, persisted in the database, best-effort email notification using mocked SMTP | `pytest`, `TestClient` | `tests/test_escalations.py`, `tests/test_notifications.py` |
+| Unit + integration | Escalations: created only at the thresholds, one per qualifying observation, ordered by risk then oldest first, listing for nurses and doctors, persisted in the database, best-effort email notification using mocked SMTP | `pytest`, `TestClient` | `tests/test_escalations.py`, `tests/test_notifications.py` |
 | Unit + integration | Routing and acknowledgement: route and urgency per risk level, ward filter, required response note, acknowledge once only (including 8 simultaneous attempts), role checks, open escalations follow a patient who changes ward | `pytest`, `TestClient`, threads | `tests/test_acknowledge.py` |
-| Unit + integration | Security: lockout and its expiry, per-address limit, identical behaviour for unknown usernames, password rules, security headers, CSP hash (with CRLF and LF files), no inline handlers, cookies ignored (CSRF), no CORS, sessions survive a restart and store only a token hash, audit log contents and Admin-only access | `pytest`, `TestClient` | `tests/test_hardening.py` |
-| Unit + integration | Staff and wards: validation, case-insensitive duplicates, hashed passwords, Admin-only routes, storage errors return 503, old `staff.json` imported | `pytest`, `TestClient` | `tests/test_staff.py`, `tests/test_admin.py` |
+| Unit + integration | Security: lockout and its expiry, per-address limit, identical behaviour for unknown usernames, password rules, security headers, CSP hash (with CRLF and LF files), no inline handlers, cookies ignored (CSRF), no CORS, sessions survive a restart and store only a token hash, audit log contents and Doctor-only access | `pytest`, `TestClient` | `tests/test_hardening.py` |
+| Unit + integration | P5: two roles only, old roles migrated in an existing database, ward scoping for nurses (lists, single records, observations, acknowledge, export), CSV export contents, filters and formula neutralising, audit paging and filters, 100 failed sign-ins grouped into one row, lockout shown and unlocked, summary time window, 90-day retention, password reset (own request limit that never blocks sign-ins, Doctor-only reset that clears a lockout, pending requests kept through the role migration) | `pytest`, `TestClient` | `tests/test_p5.py` |
+| Unit + integration | Staff and wards: validation, case-insensitive duplicates, hashed passwords, Doctor-only routes, storage errors return 503, old `staff.json` imported; forgot-password request and doctor reset (same reply for unknown usernames, old sessions ended, old password rejected, request limit) | `pytest`, `TestClient` | `tests/test_staff.py`, `tests/test_admin.py` |
 | System (browser) | Sign-in and role navigation, session expiry and revocation, patient create/edit, observation form by keyboard on a narrow screen | Playwright (Chromium) against a server with a temporary database | `browser_tests/workspace.spec.cjs` |
-| System (browser) | Raise an escalation as a nurse and acknowledge it as a charge nurse, focus handling, nurses cannot see the inbox, overdue flag (with a controlled clock), trend chart and its text alternative, patient text never runs as script, audit log screen, no CSP violations | Playwright (Chromium) | `browser_tests/escalations.spec.cjs` |
+| System (browser) | Raise an escalation as a nurse and acknowledge it as a doctor, focus handling, nurses see the inbox but not administration, failed sign-ins grouped and unlocked, audit log paging, CSV download, forgot-password request and doctor reset, overdue flag (with a controlled clock), trend chart and its text alternative, patient text never runs as script, audit log screen, no CSP violations | Playwright (Chromium) | `browser_tests/escalations.spec.cjs` |
 
 The scoring tests are the most thorough because NFR-01 requires the scoring engine to pass 100% of the boundary cases. Each test uses its own temporary SQLite database, so tests never touch real data and can run in any order.
 
@@ -30,8 +31,8 @@ The browser tests share one temporary database per run and use fixed patient IDs
 ## Latest execution result
 
 ```
-pytest:     313 passed (flake8: no problems)
-Playwright: 14 passed (Chromium)
+pytest:     345 passed (flake8: no problems)
+Playwright: 18 passed (Chromium)
 ```
 
 (Run `pytest -v` to see each case. CI results are on the repository's Actions tab.)
@@ -64,19 +65,23 @@ Playwright: 14 passed (Chromium)
 | **US-07** Total 5+ or any single 3 creates an Open escalation with patient, score, risk level and required response | `escalations.create_escalation_if_required` | `test_escalations.py::test_medium_score_creates_open_escalation_with_details`, `test_single_parameter_three_creates_low_medium_escalation`, `test_high_observation_via_api_raises_escalation` |
 | **US-07** Below all thresholds: no escalation | `escalations.create_escalation_if_required` | `test_escalations.py::test_low_score_creates_no_escalation`, `test_low_score_above_zero_creates_no_escalation`, `test_normal_observation_via_api_has_no_escalation` |
 | **US-07** Open escalations listed by risk level, then oldest first | `escalations.list_escalations` | `test_escalations.py::test_list_puts_highest_risk_first`, `test_same_risk_level_is_listed_oldest_first`, `test_higher_score_does_not_jump_ahead_within_a_risk_level` |
-| **US-07 / FR-09** Escalations are routed to clinicians only | `GET /api/escalations` with `require_role("Clinician")` | `test_escalations.py::test_only_clinicians_can_list_escalations` |
+| **US-07 / FR-09** Escalations are routed to clinical staff only | `GET /api/escalations` with `require_role(*CLINICAL_ROLES)` | `test_escalations.py::test_clinical_staff_can_list_escalations` |
 | **US-02** Patient details can be viewed and corrected; a bed that is already taken is rejected | `GET`/`PATCH /api/patients/{id}`, `patients.update_patient` | `test_patients.py::test_patch_updates_name_ward_and_bed`, `test_patch_into_occupied_bed_is_rejected`, `test_patch_with_invalid_values_changes_nothing` |
 | **US-07** Escalation is routed to the team that matches the risk level and to the patient's ward | `escalations.ROUTES`, `create_escalation_if_required(ward=...)` | `test_acknowledge.py::test_escalation_is_routed_by_risk_level`, `test_escalations_can_be_filtered_by_ward` |
-| **US-08** Clinician acknowledges with a response note; who and when are recorded; status becomes Acknowledged | `POST /api/escalations/{id}/acknowledge` | `test_acknowledge.py::test_clinician_acknowledges_with_a_response_note`, `test_acknowledged_escalation_leaves_the_open_list` |
-| **US-08** An escalation cannot be acknowledged twice, even by two clinicians at once | conditional update inside a write transaction | `test_acknowledge.py::test_escalation_cannot_be_acknowledged_twice`, `test_simultaneous_acknowledgements_only_one_wins` |
-| **US-08** Only clinicians can acknowledge; a missing note is rejected and nothing changes | `require_role("Clinician")`, `validate_response_note` | `test_acknowledge.py::test_only_clinicians_can_acknowledge`, `test_acknowledge_needs_a_valid_note` |
+| **US-08** A nurse or doctor acknowledges with a response note; who and when are recorded; status becomes Acknowledged | `POST /api/escalations/{id}/acknowledge` | `test_acknowledge.py::test_clinician_acknowledges_with_a_response_note`, `test_acknowledged_escalation_leaves_the_open_list` |
+| **US-08** An escalation cannot be acknowledged twice, even by two people at once | conditional update inside a write transaction | `test_acknowledge.py::test_escalation_cannot_be_acknowledged_twice`, `test_simultaneous_acknowledgements_only_one_wins` |
+| **US-08** Staff on another ward cannot acknowledge; a missing note is rejected and nothing changes | ward scoping in `main.py`, `validate_response_note` | `test_acknowledge.py::test_staff_outside_the_ward_cannot_acknowledge`, `test_nurse_can_acknowledge_after_the_role_merge`, `test_acknowledge_needs_a_valid_note` |
 | **US-07** A newly persisted escalation schedules one sanitized, verified-TLS email notification; no escalation means no notification | `main.py` background task, `notifications.py` runtime configuration and SMTP sender | `tests/test_notifications.py` |
 | **US-01** Repeated failed sign-ins lock the account and are audited | `security.LoginThrottle`, `POST /api/login` | `test_hardening.py::test_account_locks_after_five_failures_even_with_the_right_password`, `test_failed_and_locked_logins_are_audited_without_passwords` |
 | **US-01** Sessions survive a restart; only token hashes are stored | `sessions` table, `auth.create_session` | `test_hardening.py::test_session_survives_a_server_restart`, `test_only_a_hash_of_the_token_is_stored` |
-| **US-08 UI** Charge nurse responds from the inbox and the escalation moves to Acknowledged | acknowledge panel in `index.html` | `escalations.spec.cjs` "nurse raises an escalation and a charge nurse acknowledges it" |
+| **US-08 UI** A doctor responds from the inbox and the escalation moves to Acknowledged | acknowledge panel in `index.html` | `escalations.spec.cjs` "nurse raises an escalation and a doctor acknowledges it" |
 | **US-09** Overdue patients are flagged on the ward list | Next observation column in `index.html` | `escalations.spec.cjs` "ward list flags a patient whose next observation is overdue" |
 | **US-10** Score trend per patient | trend panel in `index.html` | `escalations.spec.cjs` "trend shows each observation score" |
-| **US-11** Changes are recorded with who, what and when; only Admins can read them | `audit.py`, `GET /api/admin/audit` | `test_hardening.py::test_clinical_actions_are_audited`, `test_only_admins_can_read_the_audit_log` |
+| **US-11** Changes are recorded with who, what and when; only Doctors can read them | `audit.py`, `GET /api/admin/audit` | `test_hardening.py::test_clinical_actions_are_audited`, `test_only_doctors_can_read_the_audit_log` |
+| **US-01** A forgotten password is reset by a doctor; the request reveals nothing about which accounts exist and never blocks sign-ins | `POST /api/forgot-password`, `POST /api/admin/staff/{username}/reset-password`, `security.reset_throttle` | `test_admin.py::test_forgot_password_and_admin_reset_flow`, `test_forgot_password_is_rate_limited`, `test_p5.py::test_reset_requests_do_not_count_as_failed_sign_ins`, `test_doctor_reset_clears_a_lockout`; `escalations.spec.cjs` "forgotten password" |
+| **US-11 (P5)** Many failed sign-ins stay readable: one row per username, paged log, filters, unlock, 90-day retention | `audit.failed_sign_in_summary`, `audit.list_entries`, `POST /api/admin/accounts/{username}/unlock` | `test_p5.py::test_hundred_failed_sign_ins_are_one_summary_row`, `test_audit_log_is_paged`, `test_summary_shows_lockout_and_doctor_can_unlock`, `test_entries_older_than_the_retention_period_are_removed`; `escalations.spec.cjs` "many failed sign-ins stay one row per username" |
+| **US-12 (P5)** A nurse only sees and changes their assigned ward | `_scoped_ward`, `_check_ward_access` in `main.py` | `test_p5.py::test_assigned_nurse_only_sees_their_ward`, `test_assigned_nurse_cannot_touch_other_ward_patients` |
+| **US-13** Escalation summary can be exported; it respects filters and ward; formulas are neutralised | `GET /api/escalations/export`, `escalations.to_csv` | `test_p5.py::test_export_downloads_a_csv_summary`, `test_export_respects_filters_and_ward_scope`, `test_export_neutralises_spreadsheet_formulas`; `escalations.spec.cjs` "escalation summary downloads as a CSV file" |
 | **NFR-06** Passwords stored as salted hashes | `hash_password` | `test_api.py::test_passwords_are_stored_as_salted_hashes` |
 
 ## Not yet tested
@@ -84,4 +89,4 @@ Playwright: 14 passed (Chromium)
 - Real Gmail delivery - the sender is tested with a mocked SMTP server; a live send needs the project account's App Password.
 - Performance target NFR-03 (95% of submissions scored in under 500 ms) - not measured yet.
 
-US-01 browser verification covered Nurse login, an authenticated observation save, sign-out, Admin login without clinical controls, and Admin sign-out. Observation data was isolated from the regular app storage.
+US-01 browser verification covers Nurse login, an authenticated observation save, sign-out, Doctor login with the extra Administration screen, and sign-out. Observation data was isolated from the regular app storage.

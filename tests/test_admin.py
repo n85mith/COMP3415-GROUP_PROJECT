@@ -5,7 +5,7 @@ import pytest
 import staff
 
 
-def login(client, username="admin", password="password123"):
+def login(client, username="doctor", password="password123"):
     response = client.post(
         "/api/login",
         json={"username": username, "password": password},
@@ -34,7 +34,7 @@ def test_admin_routes_require_authentication(client, method, path):
     assert response.status_code == 401
 
 
-@pytest.mark.parametrize("username", ["nurse", "clinician"])
+@pytest.mark.parametrize("username", ["nurse"])
 @pytest.mark.parametrize(
     ("method", "path"),
     [
@@ -106,6 +106,7 @@ def test_admin_creates_staff_staff_can_login_and_logout(client):
         "name": "Taylor Smith",
         "role": "Nurse",
         "ward": "Ward A",
+        "reset_requested": False,
     }
     assert "password" not in response.text
 
@@ -122,7 +123,9 @@ def test_admin_creates_staff_staff_can_login_and_logout(client):
     [
         ("Patient", "Ward A"),
         ("Nurse", None),
-        ("Clinician", "Unknown Ward"),
+        ("Nurse", "Unknown Ward"),
+        ("Clinician", "Ward A"),
+        ("Admin", None),
     ],
 )
 def test_invalid_staff_fields_return_422(client, role, ward):
@@ -141,7 +144,7 @@ def test_invalid_staff_fields_return_422(client, role, ward):
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("username", ["ADMIN", "Nurse.Two"])
+@pytest.mark.parametrize("username", ["DOCTOR", "Nurse.Two"])
 def test_duplicate_usernames_include_case_variations(client, username):
     headers = {"Authorization": login(client)["Authorization"]}
     if username == "Nurse.Two":
@@ -157,7 +160,7 @@ def test_duplicate_usernames_include_case_variations(client, username):
                 "username": "nurse.two",
                 "name": "First Staff",
                 "password": "ExamplePass123!",
-                "role": "Admin",
+                "role": "Doctor",
             },
         )
     response = client.post(
@@ -167,29 +170,30 @@ def test_duplicate_usernames_include_case_variations(client, username):
             "username": username,
             "name": "Duplicate",
             "password": "ExamplePass123!",
-            "role": "Admin",
+            "role": "Doctor",
         },
     )
     assert response.status_code == 409
 
 
-def test_admin_created_admin_cannot_use_clinical_routes(client):
+def test_doctor_created_doctor_can_use_clinical_and_admin_routes(client):
     headers = {"Authorization": login(client)["Authorization"]}
     response = client.post(
         "/api/admin/staff",
         headers=headers,
         json={
-            "username": "admin.two",
-            "name": "Second Admin",
+            "username": "doctor.two",
+            "name": "Second Doctor",
             "password": "ExamplePass123!",
-            "role": "Admin",
+            "role": "Doctor",
         },
     )
     assert response.status_code == 201
-    admin = login(client, "admin.two", "ExamplePass123!")
-    admin_headers = {"Authorization": admin["Authorization"]}
-    assert client.get("/api/patients", headers=admin_headers).status_code == 403
-    assert client.get("/api/admin/staff", headers=admin_headers).status_code == 200
+    doctor = login(client, "doctor.two", "ExamplePass123!")
+    doctor_headers = {"Authorization": doctor["Authorization"]}
+    assert client.get("/api/patients", headers=doctor_headers).status_code == 200
+    assert client.get("/api/escalations", headers=doctor_headers).status_code == 200
+    assert client.get("/api/admin/staff", headers=doctor_headers).status_code == 200
 
 
 def test_unavailable_staff_storage_returns_503(client, monkeypatch):
@@ -205,5 +209,79 @@ def test_unavailable_staff_storage_returns_503(client, monkeypatch):
     assert client.get("/api/admin/wards", headers=headers).status_code == 503
     assert client.post("/api/admin/wards", json={"name": "Ward Z"}, headers=headers).status_code == 503
     assert client.post("/api/admin/staff", headers=headers, json={
-        "username": "sam.lee", "name": "Sam", "password": "violet otter canoe", "role": "Admin",
+        "username": "sam.lee", "name": "Sam", "password": "violet otter canoe", "role": "Doctor",
     }).status_code == 503
+
+
+def test_forgot_password_and_admin_reset_flow(client):
+    admin_headers = {"Authorization": login(client)["Authorization"]}
+    assert client.post("/api/admin/wards", headers=admin_headers, json={"name": "Ward A"}).status_code == 201
+    create_res = client.post(
+        "/api/admin/staff",
+        headers=admin_headers,
+        json={
+            "username": "nurse.reset",
+            "name": "Reset Nurse",
+            "password": "InitialPassword123!",
+            "role": "Nurse",
+            "ward": "Ward A",
+        },
+    )
+    assert create_res.status_code == 201
+
+    old_session = login(client, "nurse.reset", "InitialPassword123!")
+    old_headers = {"Authorization": old_session["Authorization"]}
+
+    req_known = client.post("/api/forgot-password", json={"username": "nurse.reset"})
+    req_unknown = client.post("/api/forgot-password", json={"username": "does.not.exist"})
+    assert req_known.status_code == 200
+    assert req_unknown.status_code == 200
+    assert req_known.json() == req_unknown.json()
+
+    staff_rows = {row["username"]: row for row in client.get("/api/admin/staff", headers=admin_headers).json()}
+    assert staff_rows["nurse.reset"]["reset_requested"] is True
+
+    nurse_headers = {"Authorization": login(client, "nurse")["Authorization"]}
+    forbidden = client.post(
+        "/api/admin/staff/nurse.reset/reset-password",
+        headers=nurse_headers,
+        json={"password": "NewSecurePassword123!"},
+    )
+    assert forbidden.status_code == 403
+
+    weak = client.post(
+        "/api/admin/staff/nurse.reset/reset-password",
+        headers=admin_headers,
+        json={"password": "short"},
+    )
+    assert weak.status_code == 422
+
+    reset_ok = client.post(
+        "/api/admin/staff/nurse.reset/reset-password",
+        headers=admin_headers,
+        json={"password": "NewSecurePassword123!"},
+    )
+    assert reset_ok.status_code == 200
+    assert reset_ok.json() == {"username": "nurse.reset", "reset_requested": False}
+
+    assert client.get("/api/patients", headers=old_headers).status_code == 401
+    assert client.post(
+        "/api/login", json={"username": "nurse.reset", "password": "InitialPassword123!"}
+        ).status_code == 401
+    new_session = login(client, "nurse.reset", "NewSecurePassword123!")
+    assert new_session["response"]["role"] == "Nurse"
+
+    audit_entries = client.get("/api/admin/audit", headers=admin_headers).json()["entries"]
+    actions = [entry["action"] for entry in audit_entries]
+    assert "password_reset_requested" in actions
+    assert "password_reset_completed" in actions
+
+
+def test_forgot_password_is_rate_limited(client):
+    for _ in range(5):
+        res = client.post("/api/forgot-password", json={"username": "spam.user"})
+        assert res.status_code == 200
+
+    blocked = client.post("/api/forgot-password", json={"username": "spam.user"})
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers

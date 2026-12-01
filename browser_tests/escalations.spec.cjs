@@ -40,7 +40,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/login', { data: { username: 'clinician', password: 'password123' } });
+  const login = await request.post('/api/login', { data: { username: 'doctor', password: 'password123' } });
   const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
   const open = await (await request.get('/api/escalations', { headers })).json();
   for (const escalation of open) {
@@ -50,7 +50,7 @@ test.afterEach(async ({ request }) => {
   }
 });
 
-test('nurse raises an escalation and a charge nurse acknowledges it with a response note', async ({ page, request }) => {
+test('nurse raises an escalation and a doctor acknowledges it with a response note', async ({ page, request }) => {
   await seed(request, { patient_id: 'P-401', name: 'Synthetic High', ward: 'Ward E', bed: '01' });
   await signIn(page);
   await page.getByRole('button', { name: 'Record observation for P-401' }).click();
@@ -62,10 +62,10 @@ test('nurse raises an escalation and a charge nurse acknowledges it with a respo
   await page.getByLabel('Consciousness').selectOption('V');
   await page.getByLabel('Temperature (°C)').fill('37');
   await page.getByRole('button', { name: 'Save & Score' }).click();
-  await expect(page.getByText('Escalation raised')).toBeVisible();
+  await expect(page.getByLabel('Observation result').getByText('Escalation raised')).toBeVisible();
   await signOut(page);
 
-  await signIn(page, 'clinician');
+  await signIn(page, 'doctor');
   await openEscalations(page);
   const row = page.locator('#esc-list tr', { hasText: 'P-401' });
   await expect(row).toHaveClass(/esc-High/);
@@ -89,14 +89,14 @@ test('nurse raises an escalation and a charge nurse acknowledges it with a respo
   await expect(page.getByRole('heading', { name: 'Acknowledged Escalations' })).toBeVisible();
   const done = page.locator('#esc-list tr', { hasText: 'P-401' });
   await expect(done).toContainText('Acknowledged');
-  await expect(done).toContainText('clinician: Reviewed at bedside, outreach team called');
+  await expect(done).toContainText('doctor: Reviewed at bedside, outreach team called');
   await expect(done.getByRole('button')).toHaveCount(0);
 });
 
 test('cancelling the response panel returns focus to the Respond button', async ({ page, request }) => {
   await seed(request, { patient_id: 'P-451', name: 'Synthetic Cancel', ward: 'Ward E', bed: '05' },
     { consciousness: 'C' });
-  await signIn(page, 'clinician');
+  await signIn(page);
   await openEscalations(page);
   const respond = page.getByRole('button', { name: 'Respond to escalation for P-451' });
   await respond.click();
@@ -105,10 +105,11 @@ test('cancelling the response panel returns focus to the Respond button', async 
   await expect(respond).toBeFocused();
 });
 
-test('nurses do not see the escalation inbox', async ({ page }) => {
+test('nurses see the escalation inbox but not administration', async ({ page }) => {
   await signIn(page);
   const nav = page.getByRole('navigation', { name: 'Workspace' });
-  await expect(nav.getByRole('button', { name: 'Escalations' })).toHaveCount(0);
+  await expect(nav.getByRole('button', { name: 'Escalations' })).toHaveCount(1);
+  await expect(nav.getByRole('button', { name: 'Administration' })).toHaveCount(0);
 });
 
 test('ward list flags a patient whose next observation is overdue', async ({ page, request }) => {
@@ -148,7 +149,7 @@ test('patient text is shown as text, never run as markup or script', async ({ pa
   const payload = '<img src=x onerror="window.__xss = 1">';
   const id = `P-7'"X`;
   await seed(request, { patient_id: id, name: payload, ward: 'Ward X', bed: '01' }, { consciousness: 'U' });
-  await signIn(page, 'clinician');
+  await signIn(page, 'doctor');
   await openEscalations(page);
 
   const row = page.locator('#esc-list tr', { hasText: payload });
@@ -159,12 +160,104 @@ test('patient text is shown as text, never run as markup or script', async ({ pa
   expect(await page.evaluate(() => window.__xss)).toBeUndefined();
 });
 
-test('admin sees recent actions in the audit log', async ({ page, request }) => {
+async function openAdministration(page) {
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Administration' }).click();
+  await expect(page.getByRole('heading', { name: 'Administration' })).toBeFocused();
+}
+
+test('doctor sees recent actions in the audit log', async ({ page, request }) => {
   await seed(request, { patient_id: 'P-801', name: 'Synthetic Audit', ward: 'Ward A', bed: '08' });
-  await signIn(page, 'admin');
+  await signIn(page, 'doctor');
+  await openAdministration(page);
   const log = page.getByRole('table', { name: 'Audit log entries' });
   await expect(log.getByRole('row', { name: /Patient added P-801/ })).toBeVisible();
-  await expect(log.getByRole('row', { name: /admin Signed in/ }).first()).toBeVisible();
+  await expect(log.getByRole('row', { name: /doctor Signed in/ }).first()).toBeVisible();
+});
+
+test('many failed sign-ins stay one row per username, and a doctor can unlock the account', async ({ page, request }) => {
+  for (let i = 0; i < 5; i += 1) {
+    await request.post('/api/login', { data: { username: 'locked.user', password: 'wrong-password' } });
+  }
+  await signIn(page, 'doctor');
+  await openAdministration(page);
+
+  const summary = page.getByRole('table', { name: 'Failed sign-ins by username' });
+  const row = summary.getByRole('row', { name: /locked\.user/ });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('5');
+  await expect(row).toContainText(/Locked \(\d+ min left\)/);
+
+  await row.getByRole('button', { name: 'View failed sign-ins for locked.user' }).click();
+  await expect(page.getByLabel('Audit action')).toHaveValue('__failed');
+  await expect(page.getByLabel('Audit user')).toHaveValue('locked.user');
+  await expect(page.locator('#audit-page')).toHaveText('Showing 1-5 of 5');
+
+  await row.getByRole('button', { name: 'Unlock locked.user' }).click();
+  await expect(row).toContainText('Was locked 1 time');
+  await expect(row.getByRole('button', { name: 'Unlock locked.user' })).toHaveCount(0);
+});
+
+test('audit log pages through entries 25 at a time', async ({ page, request }) => {
+  for (let i = 0; i < 14; i += 1) {
+    await request.post('/api/login', { data: { username: 'nurse', password: 'password123' } });
+  }
+  await signIn(page, 'doctor');
+  await openAdministration(page);
+  await page.getByLabel('Audit action').selectOption('login');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  const pager = page.locator('#audit-page');
+  await expect(pager).toHaveText(/^Showing 1-\d+ of \d+$/);
+  const total = Number((await pager.textContent()).split(' of ')[1]);
+  expect(total).toBeGreaterThan(25);
+  await expect(page.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(pager).toHaveText(new RegExp(`^Showing 26-\\d+ of ${total}$`));
+  await expect(page.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.getByLabel('Audit action')).toHaveValue('');
+});
+
+test('escalation summary downloads as a CSV file (US-13)', async ({ page, request }) => {
+  await seed(request, { patient_id: 'P-851', name: 'Synthetic Export', ward: 'Ward X', bed: '05' },
+    { consciousness: 'U' });
+  await signIn(page);
+  await openEscalations(page);
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download CSV' }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^caresight-escalations-\d{8}-\d{4}\.csv$/);
+  const text = require('node:fs').readFileSync(await download.path(), 'utf8');
+  expect(text.split(/\r?\n/)[0]).toContain('Escalation ID,Patient ID,Patient name');
+  expect(text).toContain('P-851');
+});
+
+test('forgotten password: staff request a reset and a doctor sets a new password', async ({ page, request }) => {
+  const login = await request.post('/api/login', { data: { username: 'doctor', password: 'password123' } });
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+  await request.post('/api/admin/wards', { data: { name: 'Reset Ward' }, headers });
+  expect((await request.post('/api/admin/staff', {
+    data: { username: 'reset.nurse', name: 'Reset Nurse', password: 'InitialPassword123!', role: 'Nurse', ward: 'Reset Ward' },
+    headers,
+  })).status()).toBe(201);
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Forgot password' }).click();
+  await page.getByLabel('Account username').fill('reset.nurse');
+  await page.getByRole('button', { name: 'Request Password Reset' }).click();
+  await expect(page.locator('#forgot-success')).toContainText('a doctor has been asked');
+
+  await signIn(page, 'doctor');
+  await openAdministration(page);
+  const row = page.getByRole('region', { name: 'Staff accounts' }).getByRole('row', { name: /reset\.nurse/ });
+  await expect(row).toContainText('Reset requested');
+  await row.getByRole('button', { name: 'Reset password for reset.nurse' }).click();
+  await page.getByLabel('New temporary password').fill('NewSecurePassword123!');
+  await page.getByRole('button', { name: 'Set New Password' }).click();
+  await expect(page.locator('#staff-success')).toContainText('Password updated for reset.nurse');
+  await expect(row).not.toContainText('Reset requested');
+
+  const relogin = await request.post('/api/login', { data: { username: 'reset.nurse', password: 'NewSecurePassword123!' } });
+  expect(relogin.status()).toBe(200);
 });
 
 test('the page runs under its Content-Security-Policy without violations', async ({ page, request }) => {
@@ -180,11 +273,11 @@ test('the page runs under its Content-Security-Policy without violations', async
   await signIn(page);
   await page.getByRole('button', { name: 'Show score trend for P-901' }).click();
   await expect(page.getByRole('img', { name: /NEWS2 scores over time/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Sign Out' }).click();
-  await signIn(page, 'clinician');
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Escalations' }).click();
   await signOut(page);
-  await signIn(page, 'admin');
+  await signIn(page, 'doctor');
+  await openAdministration(page);
   await expect(page.getByRole('table', { name: 'Audit log entries' })).toBeVisible();
+  await expect(page.locator('#signin-total')).not.toBeEmpty();
   expect(violations).toEqual([]);
 });

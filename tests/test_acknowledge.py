@@ -20,7 +20,8 @@ def raised(client, valid_request):
 
 @pytest.fixture
 def clinician(client):
-    return headers_for(client, "clinician")
+    """Any clinical user can acknowledge; P5 merged the old Clinician role into Nurse."""
+    return headers_for(client, "doctor")
 
 
 def acknowledge(client, headers, escalation_id, note="Reviewed at bedside, fluids started"):
@@ -66,7 +67,7 @@ def test_clinician_acknowledges_with_a_response_note(client, raised, clinician):
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "Acknowledged"
-    assert body["acknowledged_by"] == "clinician"
+    assert body["acknowledged_by"] == "doctor"
     assert body["acknowledged_at"]
     assert body["response_note"] == "Reviewed at bedside"
     assert body["patient_name"] == "Max Mustermann"
@@ -132,13 +133,22 @@ def test_get_single_escalation(client, raised, clinician):
     assert body["bed"] == "1"
 
 
-@pytest.mark.parametrize("username, expected", [("nurse", 403), ("admin", 403), (None, 401)])
-def test_only_clinicians_can_acknowledge(client, raised, username, expected):
-    headers = headers_for(client, username) if username else {}
+@pytest.mark.parametrize("username, expected", [("other_ward", 403), (None, 401)])
+def test_staff_outside_the_ward_cannot_acknowledge(client, raised, monkeypatch, username, expected):
+    headers = headers_for(client, "nurse") if username else {}
+    if username == "other_ward":
+        monkeypatch.setitem(__import__("auth").USERS["nurse"], "ward", "Ward B")
 
     assert acknowledge(client, headers, raised["id"]).status_code == expected
     assert client.get(f"/api/escalations/{raised['id']}", headers=headers).status_code == expected
     assert escalations.get_escalation(raised["id"])["status"] == "Open"
+
+
+def test_nurse_can_acknowledge_after_the_role_merge(client, raised):
+    res = acknowledge(client, headers_for(client, "nurse"), raised["id"])
+
+    assert res.status_code == 200
+    assert res.json()["acknowledged_by"] == "nurse"
 
 
 def test_new_observation_after_acknowledgement_raises_a_new_escalation(client, raised, clinician, valid_request):

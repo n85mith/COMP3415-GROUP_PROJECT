@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import uuid
 from datetime import datetime
@@ -132,3 +134,37 @@ def count_open_by_patient():
             (OPEN,),
         )
         return {r["patient_id"]: r["open_count"] for r in rows}
+
+
+EXPORT_COLUMNS = (
+    ("id", "Escalation ID"), ("patient_id", "Patient ID"), ("patient_name", "Patient name"),
+    ("ward", "Ward"), ("bed", "Bed"), ("status", "Status"), ("risk_level", "Risk level"),
+    ("total_score", "NEWS2 score"), ("parameters_scoring_three", "Parameters scoring 3"),
+    ("routed_to", "Routed to"), ("urgency", "Urgency"), ("clinical_response", "Clinical response"),
+    ("created_at", "Raised at"), ("observation_recorded_at", "Observation time"),
+    ("recorded_by", "Recorded by"), ("acknowledged_by", "Acknowledged by"),
+    ("acknowledged_at", "Acknowledged at"), ("response_note", "Response note"),
+)
+
+
+FORMULA_PREFIXES = ("=", "+", "-", "@", chr(9), chr(13))
+
+
+def _csv_safe(value):
+    """Stop spreadsheet apps from running cell text as a formula (CSV injection)."""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(str(item) for item in value)
+    text = str(value)
+    return "'" + text if text[:1] in FORMULA_PREFIXES else text
+
+
+def to_csv(rows):
+    """Build the US-13 escalation summary as CSV text (one row per escalation)."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([label for _, label in EXPORT_COLUMNS])
+    for row in rows:
+        writer.writerow([_csv_safe(row.get(key)) for key, _ in EXPORT_COLUMNS])
+    return buffer.getvalue()

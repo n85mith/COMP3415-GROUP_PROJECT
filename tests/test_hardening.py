@@ -42,7 +42,7 @@ def test_account_locks_after_five_failures_even_with_the_right_password(client):
 
 def test_lockout_only_affects_the_targeted_account(client):
     fail(client, security.LOGIN_MAX_FAILURES)
-    assert attempt(client, "clinician", "password123").status_code == 200
+    assert attempt(client, "doctor", "password123").status_code == 200
 
 
 def test_lockout_expires(client, monkeypatch):
@@ -82,12 +82,12 @@ def test_too_many_failures_from_one_address_blocks_that_address(client):
     for index in range(security.LOGIN_IP_MAX_FAILURES):
         assert attempt(client, f"spray{index}").status_code == 401
 
-    assert attempt(client, "clinician", "password123").status_code == 429
+    assert attempt(client, "doctor", "password123").status_code == 429
 
 
 def test_failed_and_locked_logins_are_audited_without_passwords(client):
     fail(client, security.LOGIN_MAX_FAILURES)
-    actions = [entry["action"] for entry in audit.list_entries()]
+    actions = [entry["action"] for entry in audit.list_entries()["entries"]]
 
     assert actions.count("login_failed") == security.LOGIN_MAX_FAILURES - 1
     assert actions[0] == "login_locked"
@@ -113,7 +113,7 @@ def test_strong_password_is_accepted():
 
 
 def test_admin_cannot_create_staff_with_a_weak_password(client):
-    headers = bearer(client, "admin")
+    headers = bearer(client, "doctor")
     assert client.post("/api/admin/wards", json={"name": "Ward A"}, headers=headers).status_code == 201
 
     weak = client.post("/api/admin/staff", headers=headers, json={
@@ -222,7 +222,7 @@ def test_logout_removes_the_stored_session(client):
 # --- audit log (US-11) --------------------------------------------------------
 
 def test_clinical_actions_are_audited(client, normal_values):
-    nurse, clinician = bearer(client, "nurse"), bearer(client, "clinician")
+    nurse, clinician = bearer(client, "nurse"), bearer(client, "doctor")
     client.post("/api/patients", json={"patient_id": "P-1", "name": "A", "ward": "W", "bed": "1"}, headers=nurse)
     client.patch("/api/patients/P-1", json={"bed": "2"}, headers=nurse)
     escalation = client.post("/api/observations", json={"patient_id": "P-1", **normal_values, "consciousness": "U"},
@@ -230,28 +230,29 @@ def test_clinical_actions_are_audited(client, normal_values):
     client.post(f"/api/escalations/{escalation['id']}/acknowledge", json={"response_note": "seen"},
                 headers=clinician)
 
-    entries = audit.list_entries()
+    entries = audit.list_entries()["entries"]
     trail = [(e["action"], e["username"], e["target"]) for e in reversed(entries) if e["action"] != "login"]
     assert trail == [
         ("patient_created", "nurse", "P-1"),
         ("patient_updated", "nurse", "P-1"),
         ("observation_recorded", "nurse", "P-1"),
         ("escalation_created", "nurse", escalation["id"]),
-        ("escalation_acknowledged", "clinician", escalation["id"]),
+        ("escalation_acknowledged", "doctor", escalation["id"]),
     ]
     assert entries[0]["details"] == {"patient_id": "P-1"}
 
 
-@pytest.mark.parametrize("username, expected", [("admin", 200), ("nurse", 403), ("clinician", 403), (None, 401)])
-def test_only_admins_can_read_the_audit_log(client, username, expected):
+@pytest.mark.parametrize("username, expected", [("doctor", 200), ("nurse", 403), (None, 401)])
+def test_only_doctors_can_read_the_audit_log(client, username, expected):
     headers = bearer(client, username) if username else {}
     assert client.get("/api/admin/audit", headers=headers).status_code == expected
 
 
 def test_audit_log_can_be_filtered(client):
-    headers = bearer(client, "admin")
+    headers = bearer(client, "doctor")
     fail(client, 2, "nurse")
 
     failed = client.get("/api/admin/audit", params={"action": "login_failed"}, headers=headers).json()
-    assert [e["username"] for e in failed] == ["nurse", "nurse"]
+    assert [e["username"] for e in failed["entries"]] == ["nurse", "nurse"]
+    assert failed["total"] == 2
     assert client.get("/api/admin/audit", params={"action": "nope"}, headers=headers).status_code == 422
