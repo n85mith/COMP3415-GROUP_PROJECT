@@ -97,6 +97,27 @@
             color: #475569;
         }
 
+        .demo-title {
+            font-weight: 600;
+            color: #1e293b;
+            margin-bottom: 0.5rem;
+        }
+
+        .demo-grid{
+            display: grid;
+            grid-template-columns: 1fr auto;
+            gap: 0.35rem 0.75rem;
+            align-items: center;
+        }
+
+        .demo-grid code {
+            background: #e2e8f0;
+            padding: 0.15rem 0.45rem;
+            border-radius: 4px;
+            color: #0f172a;
+            font-size: 0.8rem;
+        }
+
         .badge {
             display: inline-block;
             padding: 0.25rem 0.6rem;
@@ -411,9 +432,13 @@
         </form>
 
         <div class="demo-box">
-            <strong>Local demo accounts</strong><br />
-            Nurse <code>nurse</code> · Charge nurse <code>clinician</code> · Admin <code>admin</code><br />
-            Demo password <code>password123</code>
+            <div class="demo-title">Local demo accounts</div>
+            <div class="demo-grid">
+                <span>Nurse</span><code>nurse</code>
+                <span>Charge Nurse</span><code>clinician</code>
+                <span>Admin</span><code>admin</code>
+                <span>Password</span><code>password123</code>
+            </div>
         </div>
     </main>
 
