@@ -263,20 +263,29 @@
             white-space: nowrap;
         }
 
-        #ward-list td:nth-child(4) {
+        #ward-list .patient-cell {
             white-space: normal;
+            min-width: 8.5rem;
+            max-width: 18rem;
+            overflow-wrap: anywhere;
         }
 
-        details.add-patient {
-            margin: 0.5rem 0 1.5rem;
+        .patient-id {
+            display: block;
+            margin-top: 0.15rem;
+            color: #475569;
+            font-size: 0.75rem;
+            font-weight: 400;
         }
 
-        details.add-patient summary {
-            cursor: pointer;
-            color: #2563eb;
-            font-weight: 600;
-            font-size: 0.9rem;
-            margin-bottom: 0.75rem;
+        .patient-editor {
+            margin-top: 0.5rem;
+        }
+
+        .patient-editor h3 {
+            margin: 0 0 0.75rem;
+            color: #1e3a8a;
+            font-size: 1rem;
         }
 
         .muted {
@@ -359,8 +368,8 @@
             font-size: 0.75rem;
         }
 
-        tr.row-overdue td { background: #fef2f2; }
-        tr.row-overdue td:first-child { border-left: 5px solid #b91c1c; }
+        tr.row-overdue > * { background: #fef2f2; }
+        tr.row-overdue > :first-child { border-left: 5px solid #b91c1c; }
 
         #esc-list {
             display: block;
@@ -600,25 +609,15 @@
             <section id="patients-panel" aria-labelledby="patients-heading">
                 <div class="section-head">
                     <h2 id="patients-heading" tabindex="-1" style="font-size: 1.1rem; color: #1e3a8a;">Ward List</h2>
-                    <select id="ward-filter" aria-label="Filter by ward">
-                        <option value="">All wards</option>
-                    </select>
-                </div>
-                <div id="ward-list" role="region" aria-label="Patient list" tabindex="0"></div>
-                <p id="ward-status" class="muted" role="status"></p>
-                <button id="retry-patients" class="secondary" type="button" hidden>Retry patient list</button>
-
-                <div id="trend-panel" class="panel" hidden>
-                    <div class="section-head">
-                        <h3 id="trend-heading" tabindex="-1" style="font-size: 1rem; color: #1e3a8a; margin: 0;">NEWS2 Score Trend - <span id="trend-patient-label"></span></h3>
-                        <button id="trend-close" type="button" class="secondary">Close trend</button>
+                    <div class="actions">
+                        <select id="ward-filter" aria-label="Filter by ward">
+                            <option value="">All wards</option>
+                        </select>
+                        <button id="add-patient-button" type="button" aria-controls="patient-editor" aria-expanded="false">Add patient</button>
                     </div>
-                    <div id="trend-chart" style="margin-top: 0.75rem;"></div>
                 </div>
-
-
-                <details class="add-patient" id="add-patient">
-                    <summary id="patient-summary">Add patient</summary>
+                <section id="patient-editor" class="panel patient-editor" aria-labelledby="patient-editor-heading" hidden>
+                    <h3 id="patient-editor-heading">New patient</h3>
                     <div class="error" id="patient-error" role="alert"></div>
                     <div class="success" id="patient-success" role="status"></div>
                     <form id="patient-form" novalidate>
@@ -643,10 +642,22 @@
                         </div>
                         <div class="actions">
                             <button id="patient-submit" type="submit">Add Patient</button>
-                            <button id="patient-cancel" class="secondary" type="button" hidden>Cancel edit</button>
+                            <button id="patient-cancel" class="secondary" type="button">Cancel</button>
                         </div>
                     </form>
-                </details>
+                </section>
+
+                <div id="ward-list" role="region" aria-label="Patient list" tabindex="0"></div>
+                <p id="ward-status" class="muted" role="status"></p>
+                <button id="retry-patients" class="secondary" type="button" hidden>Retry patient list</button>
+
+                <div id="trend-panel" class="panel" hidden>
+                    <div class="section-head">
+                        <h3 id="trend-heading" tabindex="-1" style="font-size: 1rem; color: #1e3a8a; margin: 0;">NEWS2 Score Trend - <span id="trend-patient-label"></span></h3>
+                        <button id="trend-close" type="button" class="secondary">Close trend</button>
+                    </div>
+                    <div id="trend-chart" style="margin-top: 0.75rem;"></div>
+                </div>
             </section>
 
             <section id="observations-panel" hidden aria-labelledby="observations-heading">
@@ -1478,8 +1489,9 @@
 
         const wardStatus = document.getElementById('ward-status');
         const retryPatients = document.getElementById('retry-patients');
-        const patientEditor = document.getElementById('add-patient');
-        const patientSummary = document.getElementById('patient-summary');
+        const addPatientButton = document.getElementById('add-patient-button');
+        const patientEditor = document.getElementById('patient-editor');
+        const patientEditorHeading = document.getElementById('patient-editor-heading');
         const patientSubmit = document.getElementById('patient-submit');
         const patientCancel = document.getElementById('patient-cancel');
         const patientFields = ['patient_id', 'name', 'ward', 'bed'];
@@ -1509,6 +1521,11 @@
             return response.json();
         }
 
+        function showPatientEditor(visible) {
+            patientEditor.hidden = !visible;
+            addPatientButton.setAttribute('aria-expanded', String(visible));
+        }
+
         function setPatientEditor(patient = null, trigger = null) {
             editingPatient = patient;
             editTrigger = trigger;
@@ -1516,15 +1533,15 @@
             clearFieldErrors(patientForm);
             patientError.style.display = 'none';
             patientSuccess.style.display = 'none';
-            patientSummary.textContent = patient ? `Edit ${patient.patient_id}` : 'Add patient';
+            patientEditorHeading.textContent = patient ? `Edit ${patient.patient_id}` : 'New patient';
             patientSubmit.textContent = patient ? 'Save Changes' : 'Add Patient';
-            patientCancel.hidden = !patient;
+            patientCancel.textContent = patient ? 'Cancel edit' : 'Cancel';
             document.getElementById('pat-patient_id').readOnly = Boolean(patient);
             if (patient) {
                 for (const field of patientFields) {
                     document.getElementById(`pat-${field}`).value = patient[field];
                 }
-                patientEditor.open = true;
+                showPatientEditor(true);
                 document.getElementById('pat-name').focus();
             }
         }
@@ -1538,7 +1555,7 @@
             wardFilter.replaceChildren(new Option('All wards', ''));
             document.getElementById('ward-options').replaceChildren();
             setPatientEditor();
-            patientEditor.open = false;
+            showPatientEditor(false);
         }
 
         function showPatientLoadError() {
@@ -1601,7 +1618,6 @@
                     ? `<span class="risk risk-${escapeHtml(row.risk_level.replace(/\s+/g, '-'))}">${escapeHtml(row.risk_level)}</span>`
                     : '<span class="risk risk-none">No observations</span>';
                 const last = row.last_observed_at
-                
                     ? new Date(row.last_observed_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
                     : '—';
 
@@ -1623,20 +1639,20 @@
                 }
 
                 return `<tr class="${isOverdue ? 'row-overdue' : ''}">
+                    <th scope="row" class="patient-cell">${escapeHtml(row.name)} <span class="patient-id">${id}</span></th>
                     <td>${escapeHtml(row.ward)}</td><td>${escapeHtml(row.bed)}</td>
-                    <th scope="row">${id}</th><td>${escapeHtml(row.name)}</td>
                     <td>${escapeHtml(row.total_score ?? '—')}</td><td>${risk}</td><td>${escapeHtml(last)}</td>
                     <td>${nextDue}</td>
                     <td><div class="actions">
-                        <button type="button" class="secondary" data-observe="${index}" aria-label="Record observation for ${id}">Observe</button>
+                        <button type="button" data-observe="${index}" aria-label="Record observation for ${id}">Observe</button>
                         <button type="button" class="secondary" data-trend="${index}" aria-label="Show score trend for ${id}">Trend</button>
                         <button type="button" class="secondary" data-edit="${index}" aria-label="Edit patient ${id}">Edit</button>
                     </div></td></tr>`;
             }).join('');
 
             wardList.innerHTML = `<table class="breakdown" aria-label="Ward patients">
-                <thead><tr><th scope="col">Ward</th><th scope="col">Bed</th><th scope="col">Patient ID</th>
-                <th scope="col">Name</th><th scope="col">Score</th><th scope="col">Risk</th>
+                <thead><tr><th scope="col">Patient</th><th scope="col">Ward</th><th scope="col">Bed</th>
+                <th scope="col">Score</th><th scope="col">Risk</th>
                 <th scope="col">Last observation</th><th scope="col">Next observation</th>
                 <th scope="col">Actions</th></tr></thead>
                 <tbody>${body}</tbody></table>`;
@@ -1849,11 +1865,20 @@
 
         wardFilter.addEventListener('change', refreshWardList);
         retryPatients.addEventListener('click', () => refreshPatients());
+        addPatientButton.addEventListener('click', () => {
+            if (!patientEditor.hidden && !editingPatient) {
+                document.getElementById('pat-patient_id').focus();
+                return;
+            }
+            setPatientEditor();
+            showPatientEditor(true);
+            document.getElementById('pat-patient_id').focus();
+        });
         patientCancel.addEventListener('click', () => {
             const trigger = editTrigger;
             setPatientEditor();
-            patientEditor.open = false;
-            (trigger?.isConnected ? trigger : patientSummary).focus();
+            showPatientEditor(false);
+            (trigger?.isConnected ? trigger : addPatientButton).focus();
         });
 
         for (const form of [obsForm, patientForm]) {
@@ -1885,6 +1910,7 @@
 
             patientSubmit.disabled = true;
             patientCancel.disabled = true;
+            addPatientButton.disabled = true;
             try {
                 const url = patient ? `/api/patients/${encodeURIComponent(patient.patient_id)}` : '/api/patients';
                 const res = await apiFetch(url, {
@@ -1923,6 +1949,7 @@
             } finally {
                 patientSubmit.disabled = false;
                 patientCancel.disabled = false;
+                addPatientButton.disabled = false;
             }
         });
         const forgotToggle = document.getElementById('forgot-toggle');

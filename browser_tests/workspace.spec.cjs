@@ -8,14 +8,20 @@ async function signIn(page, username = 'nurse', password = 'password123') {
 
 async function addPatient(page, patient) {
   const form = page.locator('#patient-form');
-  if (!(await form.isVisible())) await page.getByText('Add patient', { exact: true }).click();
-  await form.getByLabel('Patient ID (synthetic)').fill(patient.id);
+  const id = form.getByLabel('Patient ID (synthetic)');
+  if (!(await form.isVisible())) {
+    const add = page.getByRole('button', { name: 'Add patient', exact: true });
+    await add.press('Enter');
+    await expect(add).toHaveAttribute('aria-expanded', 'true');
+    await expect(id).toBeFocused();
+  }
+  await id.fill(patient.id);
   await form.getByLabel('Name', { exact: true }).fill(patient.name);
   await form.getByLabel('Ward', { exact: true }).fill(patient.ward);
   await form.getByLabel('Bed', { exact: true }).fill(patient.bed);
   await form.getByRole('button', { name: 'Add Patient' }).click();
   await expect(page.getByText(`Patient ${patient.id} added.`)).toBeVisible();
-  await expect(page.getByRole('rowheader', { name: patient.id })).toBeVisible();
+  await expect(page.getByRole('rowheader', { name: `${patient.name} ${patient.id}`, exact: true })).toBeVisible();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -131,7 +137,7 @@ test('edit form handles missing update API and refreshes after a successful upda
   }
   await save.click();
   await expect(page.getByText('Patient P-201 updated.')).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'Synthetic After' })).toBeVisible();
+  await expect(page.getByRole('rowheader', { name: 'Synthetic After P-201', exact: true })).toBeVisible();
 });
 
 test('observation form works by keyboard on a narrow screen and focuses validation errors', async ({ page }) => {
