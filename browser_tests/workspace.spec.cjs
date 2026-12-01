@@ -28,6 +28,26 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
 
+test('password visibility works by keyboard and resets after sign-out', async ({ page }) => {
+  const password = page.getByLabel('Password', { exact: true });
+  const show = page.getByRole('button', { name: 'Show password' });
+  const hide = page.getByRole('button', { name: 'Hide password' });
+  await expect(password).toHaveAttribute('type', 'password');
+  await password.fill('password123');
+  await show.press('Enter');
+  await expect(password).toHaveAttribute('type', 'text');
+  await expect(password).toHaveValue('password123');
+  await hide.press('Space');
+  await expect(password).toHaveAttribute('type', 'password');
+
+  await show.press('Enter');
+  await signIn(page);
+  await page.getByRole('button', { name: 'Sign Out' }).click();
+  await expect(show).toBeVisible();
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveValue('');
+});
+
 test('sign-in errors and role navigation', async ({ page }) => {
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   await signIn(page, 'nurse', 'incorrect');
