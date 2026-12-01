@@ -279,3 +279,77 @@ def test_entries_older_than_the_retention_period_are_removed(client, monkeypatch
 
     remaining = audit.list_entries()["entries"]
     assert [e["action"] for e in remaining] == ["login"]
+
+
+# --- password reset (merged with Clara's reset workflow) ---------------------
+
+def make_nurse(client, doctor, username="nurse.reset", password="InitialPassword123!"):
+    client.post("/api/admin/wards", headers=doctor, json={"name": "Ward A"})
+    response = client.post("/api/admin/staff", headers=doctor, json={
+        "username": username, "name": "Reset Nurse", "password": password, "role": "Nurse", "ward": "Ward A"})
+    assert response.status_code == 201, response.text
+
+
+def test_reset_requests_do_not_count_as_failed_sign_ins(client):
+    for i in range(25):
+        client.post("/api/forgot-password", json={"username": f"user{i % 5}"})
+    assert client.post("/api/login", json={"username": "doctor", "password": "password123"}).status_code == 200
+    summary = client.get("/api/admin/audit/failed-sign-ins", headers=login(client, "doctor")).json()
+    assert summary["total_attempts"] == 0
+
+
+def test_reset_requests_have_their_own_address_limit(client):
+    statuses = [client.post("/api/forgot-password", json={"username": f"user{i}"}).status_code for i in range(21)]
+    assert statuses[:20] == [200] * 20
+    assert statuses[20] == 429
+
+
+def test_doctor_reset_clears_a_lockout(client):
+    doctor = login(client, "doctor")
+    make_nurse(client, doctor)
+    fail(client, 5, "nurse.reset")
+    assert security.login_throttle.locked_for("nurse.reset") > 0
+
+    response = client.post("/api/admin/staff/nurse.reset/reset-password", headers=doctor,
+                           json={"password": "NewSecurePassword123!"})
+
+    assert response.status_code == 200
+    assert security.login_throttle.locked_for("nurse.reset") == 0
+    login(client, "nurse.reset", "NewSecurePassword123!")
+
+
+def test_nurse_cannot_reset_passwords(client):
+    doctor = login(client, "doctor")
+    make_nurse(client, doctor)
+    response = client.post("/api/admin/staff/nurse.reset/reset-password", headers=login(client),
+                           json={"password": "NewSecurePassword123!"})
+    assert response.status_code == 403
+
+
+def test_reset_of_unknown_or_demo_account_is_refused(client):
+    doctor = login(client, "doctor")
+    body = {"password": "NewSecurePassword123!"}
+    assert client.post("/api/admin/staff/nobody/reset-password", headers=doctor, json=body).status_code == 404
+    assert client.post("/api/admin/staff/nurse/reset-password", headers=doctor, json=body).status_code == 422
+
+
+def test_migration_keeps_a_pending_reset_request(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript("""
+            CREATE TABLE wards (name TEXT PRIMARY KEY COLLATE NOCASE);
+            INSERT INTO wards VALUES ('Ward A');
+            CREATE TABLE staff (
+                username TEXT PRIMARY KEY, name TEXT NOT NULL, password TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('Nurse', 'Clinician', 'Admin')),
+                ward TEXT REFERENCES wards (name),
+                reset_requested INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO staff VALUES ('c.one', 'C One', 'x', 'Clinician', 'Ward A', 1);
+        """)
+        conn.commit()
+    monkeypatch.setattr(db, "DB_FILE", str(path))
+
+    row = {r["username"]: r for r in staff.list_staff()}["c.one"]
+
+    assert row["role"] == "Nurse"
+    assert row["reset_requested"] is True

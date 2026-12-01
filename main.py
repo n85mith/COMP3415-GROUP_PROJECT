@@ -112,6 +112,14 @@ def _check_ward_access(user, ward):
         raise HTTPException(status_code=403, detail=f"This patient is not on {assigned}, your assigned ward")
 
 
+class ForgotPasswordRequest(BaseModel):
+    username: str = ""
+
+
+class ResetPasswordRequest(BaseModel):
+    password: str = ""
+
+
 @app.get("/")
 def serve_ui():
     return FileResponse(INDEX_FILE)
@@ -153,6 +161,28 @@ def login(data: LoginRequest, request: Request, response: Response):
         "name": user["name"],
         "role": user["role"],
         "ward": user.get("ward"),
+    }
+
+
+@app.post("/api/forgot-password")
+def forgot_password(data: ForgotPasswordRequest, request: Request):
+    username = data.username.strip().lower()[:100]
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        security.reset_throttle.check(username, client_ip)
+    except security.LoginBlocked as blocked:
+        minutes = max(1, round(blocked.retry_after / 60))
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many requests. Try again in about {minutes} minute{'s' if minutes != 1 else ''}",
+            headers={"Retry-After": str(blocked.retry_after)},
+        )
+    security.reset_throttle.record_failure(username, client_ip)
+
+    if username and staff.request_password_reset(username):
+        audit.record("password_reset_requested", username=username, ip=client_ip)
+    return {
+        "detail": "If an account exists for that username, a doctor has been asked to reset your password."
     }
 
 
@@ -357,6 +387,26 @@ def create_admin_staff(
             status_code=409,
             content={"detail": str(err), "errors": {"username": str(err)}},
         )
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Staff storage is unavailable")
+
+
+@app.post("/api/admin/staff/{username}/reset-password")
+def admin_reset_staff_password(
+    username: str,
+    data: ResetPasswordRequest,
+    user: dict = Depends(require_role(DOCTOR)),
+):
+    target = username.strip().lower()
+    try:
+        staff.reset_staff_password(username, data.password)
+        security.login_throttle.unlock(target)
+        audit.record("password_reset_completed", username=user["username"], target=target)
+        return {"username": target, "reset_requested": False}
+    except staff.StaffValidationError as err:
+        return JSONResponse(status_code=422, content={"detail": str(err)})
+    except KeyError as err:
+        raise HTTPException(status_code=404, detail=str(err))
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="Staff storage is unavailable")
 

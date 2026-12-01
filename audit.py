@@ -8,6 +8,7 @@ ACTIONS = (
     "patient_created", "patient_updated", "observation_recorded",
     "escalation_created", "escalation_acknowledged", "escalations_exported",
     "staff_created", "ward_created", "account_unlocked",
+    "password_reset_requested", "password_reset_completed",
 )
 FAILED_SIGN_IN_ACTIONS = ("login_failed", "login_locked")
 

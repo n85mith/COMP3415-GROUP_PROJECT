@@ -96,6 +96,8 @@ class LoginThrottle:
 
 
 login_throttle = LoginThrottle()
+# Password reset requests have their own limits, so they never count as failed sign-ins.
+reset_throttle = LoginThrottle()
 
 
 def password_problems(password, username=""):

@@ -53,6 +53,7 @@ def valid_request(existing_patient, normal_values):
 @pytest.fixture(autouse=True)
 def isolated_auth(monkeypatch):
     security.login_throttle.reset()
+    security.reset_throttle.reset()
     monkeypatch.setattr(auth, "USERS", deepcopy(auth.USERS))
     monkeypatch.setattr("main.USERS", auth.USERS)
 

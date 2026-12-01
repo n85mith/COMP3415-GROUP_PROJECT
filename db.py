@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS staff (
     name TEXT NOT NULL,
     password TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('Nurse', 'Doctor')),
-    ward TEXT REFERENCES wards (name)
+    ward TEXT REFERENCES wards (name),
+    reset_requested INTEGER NOT NULL DEFAULT 0
 )
 """
 
@@ -119,6 +120,9 @@ def _ensure_schema():
         conn = _connect()
         try:
             conn.executescript(SCHEMA)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(staff)")}
+            if "reset_requested" not in cols:
+                conn.execute("ALTER TABLE staff ADD COLUMN reset_requested INTEGER NOT NULL DEFAULT 0")
             _migrate_staff_roles(conn)
             if is_new:
                 _import_legacy_json(conn)
@@ -136,9 +140,10 @@ def _migrate_staff_roles(conn):
         conn.execute("ALTER TABLE staff RENAME TO staff_before_p5")
         conn.execute(STAFF_TABLE)
         conn.execute(
-            "INSERT INTO staff (username, name, password, role, ward)"
+            "INSERT INTO staff (username, name, password, role, ward, reset_requested)"
             " SELECT username, name, password,"
-            " CASE role WHEN 'Admin' THEN 'Doctor' WHEN 'Clinician' THEN 'Nurse' ELSE role END, ward"
+            " CASE role WHEN 'Admin' THEN 'Doctor' WHEN 'Clinician' THEN 'Nurse' ELSE role END, ward,"
+            " reset_requested"
             " FROM staff_before_p5"
         )
         conn.execute("DROP TABLE staff_before_p5")

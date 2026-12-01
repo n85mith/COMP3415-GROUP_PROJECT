@@ -231,6 +231,35 @@ test('escalation summary downloads as a CSV file (US-13)', async ({ page, reques
   expect(text).toContain('P-851');
 });
 
+test('forgotten password: staff request a reset and a doctor sets a new password', async ({ page, request }) => {
+  const login = await request.post('/api/login', { data: { username: 'doctor', password: 'password123' } });
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+  await request.post('/api/admin/wards', { data: { name: 'Reset Ward' }, headers });
+  expect((await request.post('/api/admin/staff', {
+    data: { username: 'reset.nurse', name: 'Reset Nurse', password: 'InitialPassword123!', role: 'Nurse', ward: 'Reset Ward' },
+    headers,
+  })).status()).toBe(201);
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Forgot password' }).click();
+  await page.getByLabel('Account username').fill('reset.nurse');
+  await page.getByRole('button', { name: 'Request Password Reset' }).click();
+  await expect(page.locator('#forgot-success')).toContainText('a doctor has been asked');
+
+  await signIn(page, 'doctor');
+  await openAdministration(page);
+  const row = page.getByRole('region', { name: 'Staff accounts' }).getByRole('row', { name: /reset\.nurse/ });
+  await expect(row).toContainText('Reset requested');
+  await row.getByRole('button', { name: 'Reset password for reset.nurse' }).click();
+  await page.getByLabel('New temporary password').fill('NewSecurePassword123!');
+  await page.getByRole('button', { name: 'Set New Password' }).click();
+  await expect(page.locator('#staff-success')).toContainText('Password updated for reset.nurse');
+  await expect(row).not.toContainText('Reset requested');
+
+  const relogin = await request.post('/api/login', { data: { username: 'reset.nurse', password: 'NewSecurePassword123!' } });
+  expect(relogin.status()).toBe(200);
+});
+
 test('the page runs under its Content-Security-Policy without violations', async ({ page, request }) => {
   const violations = [];
   page.on('console', message => {
