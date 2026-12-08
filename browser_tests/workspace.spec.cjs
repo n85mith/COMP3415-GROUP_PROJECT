@@ -6,6 +6,14 @@ async function signIn(page, username = 'nurse', password = 'password123') {
   await page.getByRole('button', { name: 'Sign In' }).click();
 }
 
+async function createWards(request, ...wards) {
+  const login = await request.post('/api/login', { data: { username: 'doctor', password: 'password123' } });
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+  for (const name of wards) {
+    expect((await request.post('/api/admin/wards', { data: { name }, headers })).status()).toBe(201);
+  }
+}
+
 async function addPatient(page, patient) {
   const form = page.locator('#patient-form');
   const id = form.getByLabel('Patient ID (synthetic)');
@@ -17,7 +25,7 @@ async function addPatient(page, patient) {
   }
   await id.fill(patient.id);
   await form.getByLabel('Name', { exact: true }).fill(patient.name);
-  await form.getByLabel('Ward', { exact: true }).fill(patient.ward);
+  await form.getByRole('combobox', { name: 'Ward', exact: true }).selectOption(patient.ward);
   await form.getByLabel('Bed', { exact: true }).fill(patient.bed);
   await form.getByRole('button', { name: 'Add Patient' }).click();
   await expect(page.getByText(`Patient ${patient.id} added.`)).toBeVisible();
@@ -100,7 +108,32 @@ test('session expiry returns to sign-in without waiting for another request', as
   await expect(page.getByLabel('Username', { exact: true })).toBeFocused();
 });
 
-test('creates and filters patients and reports a duplicate ID inline', async ({ page }) => {
+test('uses a newly created ward in the patient form without signing in again', async ({ page }) => {
+  await signIn(page, 'doctor');
+  const workspace = page.getByRole('navigation', { name: 'Workspace' });
+  await workspace.getByRole('button', { name: 'Administration' }).click();
+  await page.getByLabel('Ward name', { exact: true }).fill('Demo Ward');
+  await page.getByRole('button', { name: 'Create Ward' }).click();
+  await expect(page.getByText('Ward Demo Ward created.')).toBeVisible();
+
+  await workspace.getByRole('button', { name: 'Ward List' }).click();
+  await page.getByRole('button', { name: 'Add patient', exact: true }).click();
+  const form = page.locator('#patient-form');
+  const ward = form.getByRole('combobox', { name: 'Ward', exact: true });
+  await expect(ward).toHaveValue('');
+  await form.getByLabel('Patient ID (synthetic)').fill('P-090');
+  await form.getByLabel('Name', { exact: true }).fill('Synthetic Dropdown');
+  await form.getByLabel('Bed', { exact: true }).fill('01');
+  await form.getByRole('button', { name: 'Add Patient' }).click();
+  await expect(ward).toBeFocused();
+  await expect(ward).toHaveAccessibleDescription('This field is required.');
+
+  await addPatient(page, { id: 'P-090', name: 'Synthetic Dropdown', ward: 'Demo Ward', bed: '01' });
+  await expect(ward).toHaveValue('');
+});
+
+test('creates and filters patients and reports a duplicate ID inline', async ({ page, request }) => {
+  await createWards(request, 'East', 'West');
   await signIn(page);
   await addPatient(page, { id: 'P-101', name: 'Synthetic One', ward: 'East', bed: '01' });
   await addPatient(page, { id: 'P-102', name: 'Synthetic Two', ward: 'West', bed: '02' });
@@ -112,7 +145,7 @@ test('creates and filters patients and reports a duplicate ID inline', async ({ 
   const id = form.getByLabel('Patient ID (synthetic)');
   await id.fill('P-102');
   await form.getByLabel('Name', { exact: true }).fill('Duplicate ID');
-  await form.getByLabel('Ward', { exact: true }).fill('West');
+  await form.getByRole('combobox', { name: 'Ward', exact: true }).selectOption('West');
   await form.getByLabel('Bed', { exact: true }).fill('03');
   await form.getByRole('button', { name: 'Add Patient' }).click();
   await expect(id).toBeFocused();
@@ -120,47 +153,40 @@ test('creates and filters patients and reports a duplicate ID inline', async ({ 
   await expect(form.getByLabel('Bed', { exact: true })).toHaveValue('03');
 });
 
-test('edit form handles missing update API and refreshes after a successful update response', async ({ page }) => {
+test('edit form keeps the current ward selected and saves a ward change', async ({ page, request }) => {
+  await createWards(request, 'Edit East', 'Edit West');
   await signIn(page);
-  await addPatient(page, { id: 'P-201', name: 'Synthetic Before', ward: 'East', bed: '04' });
+  await addPatient(page, { id: 'P-201', name: 'Synthetic Before', ward: 'Edit East', bed: '04' });
   const edit = page.getByRole('button', { name: 'Edit patient P-201' });
   const form = page.locator('#patient-form');
   const name = form.getByLabel('Name', { exact: true });
+  const ward = form.getByRole('combobox', { name: 'Ward', exact: true });
   await edit.focus();
   await edit.press('Enter');
   await expect(name).toBeFocused();
   await expect(name).toHaveValue('Synthetic Before');
+  await expect(ward).toHaveValue('Edit East');
   await expect(form.getByLabel('Patient ID (synthetic)')).toHaveAttribute('readonly', '');
   await form.getByRole('button', { name: 'Cancel edit' }).click();
   await expect(edit).toBeFocused();
   await edit.click();
   await name.fill('Synthetic After');
+  await ward.selectOption('Edit West');
   const save = form.getByRole('button', { name: 'Save Changes' });
   await page.route('**/api/patients/P-201', route => route.fulfill({ status: 404, json: {} }), { times: 1 });
   await save.click();
   await expect(page.getByRole('alert')).toContainText('Patient updates are unavailable');
   await expect(name).toHaveValue('Synthetic After');
-
-  let updated;
-  await page.route('**/api/patients/P-201', async route => {
-    expect(route.request().method()).toBe('PATCH');
-    expect(route.request().postDataJSON()).toEqual({ name: 'Synthetic After', ward: 'East', bed: '04' });
-    updated = { patient_id: 'P-201', ...route.request().postDataJSON() };
-    await route.fulfill({ json: updated });
-  });
-  for (const endpoint of ['patients', 'ward-list']) {
-    await page.route(`**/api/${endpoint}`, async route => {
-      const response = await route.fetch();
-      const rows = await response.json();
-      await route.fulfill({ response, json: rows.map(row => row.patient_id === 'P-201' ? { ...row, ...updated } : row) });
-    });
-  }
+  await expect(ward).toHaveValue('Edit West');
   await save.click();
   await expect(page.getByText('Patient P-201 updated.')).toBeVisible();
   await expect(page.getByRole('rowheader', { name: 'Synthetic After P-201', exact: true })).toBeVisible();
+  await edit.click();
+  await expect(ward).toHaveValue('Edit West');
 });
 
-test('searches by name or ID within the selected ward and clears on sign-out', async ({ page }) => {
+test('searches by name or ID within the selected ward and clears on sign-out', async ({ page, request }) => {
+  await createWards(request, 'Search East', 'Search West');
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);
   await addPatient(page, { id: 'P-805', name: 'Synthetic Avery', ward: 'Search East', bed: '01' });
@@ -190,7 +216,8 @@ test('searches by name or ID within the selected ward and clears on sign-out', a
   await expect(patient).toBeVisible();
 });
 
-test('observation form works by keyboard on a narrow screen and focuses validation errors', async ({ page }) => {
+test('observation form works by keyboard on a narrow screen and focuses validation errors', async ({ page, request }) => {
+  await createWards(request, 'North');
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);
   await addPatient(page, { id: 'P-301', name: 'Synthetic Observation', ward: 'North', bed: '01' });

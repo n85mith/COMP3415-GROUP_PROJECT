@@ -677,8 +677,10 @@
                             </div>
                             <div>
                                 <label for="pat-ward">Ward</label>
-                                <input type="text" id="pat-ward" required placeholder="e.g. Ward A" list="ward-options" />
-                                <datalist id="ward-options"></datalist>
+                                <select id="pat-ward" required>
+                                    <option value="" selected disabled>Select a ward</option>
+                                </select>
+                                <p id="patient-ward-empty" class="muted" role="status" hidden>No wards available. A doctor can create a ward in Administration.</p>
                             </div>
                             <div>
                                 <label for="pat-bed">Bed</label>
@@ -1374,7 +1376,7 @@
                 }
                 wardForm.reset();
                 showMessage(wardSuccess, `Ward ${data.name} created.`);
-                await refreshAdmin();
+                await Promise.all([refreshAdmin(), refreshPatients()]);
             } catch (error) {
                 if (!(error instanceof SessionEndedError)) {
                     showMessage(wardError, 'Unable to create the ward.');
@@ -1542,6 +1544,8 @@
         const patientForm = document.getElementById('patient-form');
         const patientError = document.getElementById('patient-error');
         const patientSuccess = document.getElementById('patient-success');
+        const patientWard = document.getElementById('pat-ward');
+        const patientWardEmpty = document.getElementById('patient-ward-empty');
         const wardFilter = document.getElementById('ward-filter');
         const patientSearch = document.getElementById('patient-search');
         const wardList = document.getElementById('ward-list');
@@ -1601,6 +1605,10 @@
                 for (const field of patientFields) {
                     document.getElementById(`pat-${field}`).value = patient[field];
                 }
+                if (patientWard.value !== patient.ward) {
+                    patientWard.add(new Option(patient.ward, patient.ward, false, true));
+                    patientWardEmpty.hidden = true;
+                }
                 showPatientEditor(true);
                 document.getElementById('pat-name').focus();
             }
@@ -1614,7 +1622,8 @@
             obsPatientSelect.replaceChildren(new Option('Select a patient...', ''));
             wardFilter.replaceChildren(new Option('All wards', ''));
             patientSearch.value = '';
-            document.getElementById('ward-options').replaceChildren();
+            patientWard.length = 1;
+            patientWardEmpty.hidden = true;
             setPatientEditor();
             showPatientEditor(false);
         }
@@ -1643,7 +1652,11 @@
                 const chosenWard = wardFilter.value;
                 wardFilter.replaceChildren(new Option('All wards', ''), ...wards.map(ward => new Option(ward, ward)));
                 wardFilter.value = wards.includes(chosenWard) ? chosenWard : '';
-                document.getElementById('ward-options').replaceChildren(...wards.map(ward => new Option(ward, ward)));
+
+                const formWard = patientWard.value;
+                patientWard.replaceChildren(patientWard.options[0], ...wards.map(ward => new Option(ward, ward)));
+                patientWard.value = wards.includes(formWard) ? formWard : '';
+                patientWardEmpty.hidden = wards.length > 0;
 
                 await refreshWardList();
             } catch (error) {

@@ -80,7 +80,7 @@ These are **demo-only** accounts for synthetic data. There are two roles:
 
 In P5 the old Clinician role was merged into Nurse and Admin was renamed Doctor. Existing databases are converted automatically on start-up. Patient self-registration has been removed.
 
-In **Ward List**, choose **Add patient** to create a synthetic record. Use the row's **Edit** action to update it, or **Observe** to enter the seven observations and choose **Save & Score**. Observations require an existing patient. A qualifying observation (for example consciousness `V`) shows an alert and adds an entry under **Escalations**. Open [the interactive API docs](http://127.0.0.1:8000/docs) on the port used by your local server.
+On a fresh database, sign in as a Doctor and create a ward in **Administration**. In **Ward List**, choose **Add patient** to create a synthetic record and select its ward from the dropdown. Use the row's **Edit** action to update it, or **Observe** to enter the seven observations and choose **Save & Score**. Observations require an existing patient. A qualifying observation (for example consciousness `V`) shows an alert and adds an entry under **Escalations**. Open [the interactive API docs](http://127.0.0.1:8000/docs) on the port used by your local server.
 
 **Command-line entry** (no web server needed): `python observations.py`
 
