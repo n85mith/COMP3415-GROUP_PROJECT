@@ -160,6 +160,36 @@ test('edit form handles missing update API and refreshes after a successful upda
   await expect(page.getByRole('rowheader', { name: 'Synthetic After P-201', exact: true })).toBeVisible();
 });
 
+test('searches by name or ID within the selected ward and clears on sign-out', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await signIn(page);
+  await addPatient(page, { id: 'P-805', name: 'Synthetic Avery', ward: 'Search East', bed: '01' });
+  await addPatient(page, { id: 'P-806', name: 'Synthetic Casey', ward: 'Search West', bed: '01' });
+
+  const search = page.getByRole('searchbox', { name: 'Search patients' });
+  const table = page.getByRole('table', { name: 'Ward patients' });
+  const patient = table.getByRole('rowheader', { name: 'Synthetic Avery P-805' });
+  await search.fill('  aVeRy  ');
+  await expect(patient).toBeVisible();
+  await expect(table.getByRole('rowheader')).toHaveCount(1);
+
+  const ward = page.getByLabel('Filter by ward');
+  await ward.selectOption('Search West');
+  await expect(page.getByText('No patients match your search.')).toBeVisible();
+  await expect(table).toBeHidden();
+  await search.fill('p-806');
+  await expect(table.getByRole('rowheader', { name: 'Synthetic Casey P-806' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await table.getByRole('button', { name: 'Record observation for P-806' }).press('Enter');
+  await expect(page.getByLabel('Patient', { exact: true })).toHaveValue('P-806');
+
+  await page.getByRole('button', { name: 'Sign Out' }).click();
+  await signIn(page);
+  await expect(search).toHaveValue('');
+  await expect(ward).toHaveValue('');
+  await expect(patient).toBeVisible();
+});
+
 test('observation form works by keyboard on a narrow screen and focuses validation errors', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);

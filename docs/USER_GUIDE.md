@@ -33,6 +33,8 @@ After 5 wrong passwords in 15 minutes the username is locked for 15 minutes. Ask
 
 The **Ward List** shows each patient's bed, latest NEWS2 score and risk level, when the next observation is due, and how many escalations are open. A patient whose observation is overdue is marked **OVERDUE**.
 
+Use **Search patients** to find a patient by name or ID. Search works within the selected ward, or across the wards available to your account when **All wards** is selected.
+
 - **Filter by ward** to see one ward.
 - **Add patient**: enter a synthetic patient ID, name, ward and bed, then **Add Patient**. Two patients cannot share an ID, or a bed on the same ward.
 - **Edit**: correct a name, ward or bed. If the patient moves ward, their open escalations move with them.

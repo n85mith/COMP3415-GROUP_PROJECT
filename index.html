@@ -380,6 +380,7 @@
         button:disabled { cursor: wait; opacity: 0.7; }
         button[hidden] { display: none; }
         form { max-width: 42rem; }
+        .ward-search { max-width: 24rem; }
         #ward-list, #esc-list { overflow-x: auto; }
         #ward-list .actions { flex-wrap: nowrap; }
         #ward-list .actions button { padding: 0.5rem 0.65rem; font-size: 0.85rem; }
@@ -691,6 +692,10 @@
                     </form>
                 </section>
 
+                <div class="ward-search">
+                    <label for="patient-search">Search patients</label>
+                    <input type="search" id="patient-search" placeholder="Name or patient ID" autocomplete="off" aria-controls="ward-list" />
+                </div>
                 <div id="ward-list" role="region" aria-label="Patient list" tabindex="0"></div>
                 <p id="ward-status" class="muted" role="status"></p>
                 <button id="retry-patients" class="secondary" type="button" hidden>Retry patient list</button>
@@ -1538,6 +1543,7 @@
         const patientError = document.getElementById('patient-error');
         const patientSuccess = document.getElementById('patient-success');
         const wardFilter = document.getElementById('ward-filter');
+        const patientSearch = document.getElementById('patient-search');
         const wardList = document.getElementById('ward-list');
         const obsPatientSelect = document.getElementById('obs-patient_id');
 
@@ -1607,6 +1613,7 @@
             retryPatients.hidden = true;
             obsPatientSelect.replaceChildren(new Option('Select a patient...', ''));
             wardFilter.replaceChildren(new Option('All wards', ''));
+            patientSearch.value = '';
             document.getElementById('ward-options').replaceChildren();
             setPatientEditor();
             showPatientEditor(false);
@@ -1659,13 +1666,33 @@
             }
         }
 
+        function filterWardPatients() {
+            const table = wardList.querySelector('table');
+            if (!table || !retryPatients.hidden) return;
+
+            const query = patientSearch.value.trim().toLowerCase();
+            const rows = table.tBodies[0].rows;
+            let matches = 0;
+            for (const row of rows) {
+                const patient = row.querySelector('.patient-cell').textContent.toLowerCase();
+                row.hidden = !patient.includes(query);
+                if (!row.hidden) matches++;
+            }
+            table.hidden = matches === 0;
+            const count = `${rows.length} ${rows.length === 1 ? 'patient' : 'patients'}`;
+            if (!query) {
+                wardStatus.textContent = count;
+            } else {
+                wardStatus.textContent = matches ? `Showing ${matches} of ${count}` : 'No patients match your search.';
+            }
+        }
+
         function renderWardList(rows) {
             if (!rows.length) {
                 wardStatus.textContent = wardFilter.value ? 'No patients in this ward.' : 'No patients yet. Add a patient to get started.';
                 return;
             }
 
-            wardStatus.textContent = `${rows.length} ${rows.length === 1 ? 'patient' : 'patients'}`;
             const body = rows.map((row, index) => {
                 const id = escapeHtml(row.patient_id);
                 const risk = row.risk_level
@@ -1710,6 +1737,7 @@
                 <th scope="col">Last observation</th><th scope="col">Next observation</th>
                 <th scope="col">Actions</th></tr></thead>
                 <tbody>${body}</tbody></table>`;
+            filterWardPatients();
 
             wardList.querySelectorAll('button[data-observe]').forEach(button => {
                 button.addEventListener('click', () => {
@@ -1918,6 +1946,7 @@
         document.getElementById('trend-close').addEventListener('click', closeTrend);
 
         wardFilter.addEventListener('change', refreshWardList);
+        patientSearch.addEventListener('input', filterWardPatients);
         retryPatients.addEventListener('click', () => refreshPatients());
         addPatientButton.addEventListener('click', () => {
             if (!patientEditor.hidden && !editingPatient) {
